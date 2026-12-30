@@ -135,6 +135,11 @@ class AppState(private val context: Context) {
 
     /** site.key → spider 的运行结局（✓ 返回多少字节 / ✗ 卡在哪一步），设置页据此如实展示。 */
     var spiderStatus by mutableStateOf<Map<String, String>>(emptyMap())
+
+    /** 排障三行：设备 ABI、已落盘的包、诊断文件路径（每条都是用户能直接看/转发的硬信息）。 */
+    var spiderAbi by mutableStateOf("")
+    var spiderJarInfo by mutableStateOf("")
+    var spiderDiagPath by mutableStateOf("")
         private set
 
     /** 列表页离场时登记的焦点位置，回来时由各自列表页消费。 */
@@ -333,6 +338,13 @@ class AppState(private val context: Context) {
                 }
             }
             spiderStatus = SpiderRuntime.snapshot()
+            // 排障材料一次备齐：用户只要把 spider-diag.txt 发出来，就能定位卡在下载/MD5/Init/调用哪一步，
+            // 不用再靠"页面上一行字被裁掉"猜原因。
+            if (spiderSources.isNotEmpty()) {
+                spiderAbi = runCatching { SpiderRuntime.abiReport() }.getOrDefault("")
+                spiderJarInfo = runCatching { SpiderRuntime.jarReport() }.getOrDefault("")
+                spiderDiagPath = runCatching { SpiderRuntime.writeDiag(context) }.getOrDefault("")
+            }
             loading = false
         }
     }

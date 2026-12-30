@@ -194,7 +194,7 @@ fun ConfigScreen(state: AppState) {
                         else -> Color(0xFFB08A80)
                     },
                     fontSize = 10.sp,
-                    maxLines = 2,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -203,10 +203,21 @@ fun ConfigScreen(state: AppState) {
             }
             Text(
                 "说明：spider 包按配置的 MD5 校验后加载，包内 Init.init 与站点 ext 都会传给它；" +
-                    "影视墙只会铺前 12 个 spider 站点（99 个全铺会拖死电视）。",
+                    "影视墙只会铺前 12 个 spider 站点（99 个全铺会拖死电视）。" +
+                    "spider 跑不起来时会自动拿 ext 里的采集地址按 HTTP CMS 再试一次。",
                 color = Color(0xFFE09A72),
                 fontSize = 11.sp
             )
+            if (state.spiderAbi.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(state.spiderAbi, color = Color(0xFF9FB08A), fontSize = 11.sp)
+                if (state.spiderJarInfo.isNotBlank()) {
+                    Text("包：${state.spiderJarInfo}", color = TextDim, fontSize = 11.sp, maxLines = 2)
+                }
+                if (state.spiderDiagPath.isNotBlank()) {
+                    Text("诊断文件：${state.spiderDiagPath}", color = Color(0xFF9FB08A), fontSize = 11.sp, maxLines = 2)
+                }
+            }
         }
 
         DisplayPanel(state)

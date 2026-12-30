@@ -177,3 +177,25 @@ app/src/main/java/com/cinewall/tv/
 4. **不再重复摆竖版海报**：背景已经就是那张图，右侧再立一张会让页面回到资料页；大屏文案宽度限 760dp，否则 2200px 宽屏上简介拉成一行读不动。
 
 `maxHeight ≥ 520dp` 时信息块整体下沉 24% 屏高，先给画面再给字；手机横屏只有 345dp 高则不压，否则选集被挤出首屏。
+
+## 0.8.5 spider：先能诊断，再谈能不能跑
+
+0.8.4 之前"spider 不出片"始终定不了位，因为设置页那行字被 `maxLines` 裁掉了，用户又说不出原因。这一版把排障做成硬材料：
+
+1. **诊断文件**：每次加载接口后自动写 `Android/data/<包名>/files/spider-diag.txt`，内含设备型号 + ABI、包下载结论、每个站点的结局、以及**不截断的 cause 链**（`IOException(HTTP 404)` 这种一眼定位）。设置页直接显示该路径。
+2. **包层面先说清楚**：`ensureJar` 现在会分辨「命中缓存 / 下载多大多大 / MD5 是否一致 / **body 是不是一张 JPEG**」。饭太硬这类站点被反爬时会把 jar 换成图片，旧逻辑只会报"包只有 N 字节，不像有效 jar"，说不出是被反爬。
+3. **`Init.init` 失败会被记住**：加固包 native 层跑不起来（`UnsatisfiedLinkError` / `EM_AARCH64 instead of EM_X86_64`）时，站点报错会带上"包初始化也失败了：…"，不再只有一句"包里没有这个类"。
+4. **ext 直连兜底**：spider 抛错或返回空时，从站点 `ext` 里挖第一个像采集接口的 http 串，按 type 1 再取一次首页；成功就把这个站**换**成 HTTP 站点（货架、详情、分类、搜索全都走它）。实测：`type 3 + ext=http://api.ffzyapi.com/api.php/provide/vod/`，spider 因 jar 404 失败 → 兜底拿到 20 条 → 影视墙 2 行 / 36 张。
+5. **单站 25s 超时**：99 站里有一个站挂住不复，整面墙就永远"正在加载"；现在超时只让该站缺货架。
+
+诊断文件长这样（模拟器实测）:
+
+```
+设备：Google sdk_gphone64_x86_64 / Android 14
+ABI x86_64,arm64-v8a（64 位进程）
+--- 站点结局 ---
+sp_fbtest  ↩ spider 不可用，ext 直连可用（20 条 · http://api.ffzyapi.com/...）
+--- 事件流水 ---
+[sp_fbtest] 首页 ✗ 23ms｜IOException(HTTP 404)
+[sp_fbtest] ext 直连兜底成功 ... → 20 条
+```

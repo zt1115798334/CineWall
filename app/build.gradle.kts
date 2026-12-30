@@ -11,8 +11,8 @@ android {
         applicationId = "com.cinewall.tv"
         minSdk = 26
         targetSdk = 34
-        versionCode = 15
-        versionName = "0.8.4"
+        versionCode = 16
+        versionName = "0.8.5"
     }
 
     buildFeatures {

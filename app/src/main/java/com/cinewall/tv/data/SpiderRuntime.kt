@@ -43,8 +43,23 @@ object SpiderRuntime {
     /** 站点 key → 已下载到本地的包。 */
     private val jars = ConcurrentHashMap<String, File>()
 
+    /** `Init.init` 的失败原因（加固包 native 层跑不起来就卡在这），有值时能给站点一个明确的解释。 */
+    @Volatile
+    private var initFailure: String? = null
+
     /** 站点 key → 一行结局，供设置页如实展示（成功几条 / 失败在哪一步）。 */
     private val status = LinkedHashMap<String, String>()
+
+    /**
+     * 完整事件流水（不截断）。设置页那两行字被 `maxLines` 裁过，
+     * 真正排障要靠这里：每个站点从「下载 → MD5 → 解包 → Init → 实例化 → 调用」哪一步断，写成一整条。
+     */
+    private val events = LinkedHashSet<String>()
+
+    /** 包层面的最近一次结论，设置页顶部一行能看全。 */
+    @Volatile
+    var jarSummary: String = ""
+        private set
 
     private val http = CmsClient()
 
@@ -56,22 +71,74 @@ object SpiderRuntime {
 
     fun snapshot(): Map<String, String> = synchronized(status) { status.toMap() }
 
+    /** 这台机器能不能跑加固包，先看 ABI：包内只有 arm64-v8a / armeabi-v7a 的 .so。 */
+    fun abiReport(): String {
+        val abis = android.os.Build.SUPPORTED_ABIS.joinToString(",")
+        val is64 = android.os.Process.is64Bit()
+        return "ABI ${abis}${if (is64) "（64 位进程）" else "（32 位进程）"}"
+    }
+
+    /** 已落盘的 spider 包：名字、大小、MD5 前 8 位，排查「包到底下没下、下的是不是被反爬换成图片」。 */
+    fun jarReport(): String {
+        val dir = runCatching { File(app.filesDir, "spiders") }.getOrNull() ?: return "（无法访问私有目录）"
+        val files = dir.listFiles()?.filter { it.isFile } ?: return "（没有任何包）"
+        if (files.isEmpty()) return "（没有任何包）"
+        return files.joinToString("；") { f ->
+            "${f.name} ${f.length() / 1024}KB md5=${runCatching { f.md5().take(8) }.getOrDefault("?")}"
+        }
+    }
+
+    /**
+     * 把诊断落成文件，用户可以直接把这个文件发出来。
+     * 路径：`/sdcard/Android/data/<包名>/files/spider-diag.txt`（卸载 App 时一并清掉，不污染相册）。
+     */
+    fun writeDiag(context: Context): String {
+        val base = context.getExternalFilesDir(null) ?: context.filesDir
+        val file = File(base, "spider-diag.txt")
+        val text = buildString {
+            appendLine("CineWall spider 诊断")
+            appendLine("时间：${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())}")
+            appendLine("设备：${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} / Android ${android.os.Build.VERSION.RELEASE}")
+            appendLine(abiReport())
+            appendLine("包：$jarSummary")
+            appendLine("已落盘：${jarReport()}")
+            appendLine("--- 站点结局 ---")
+            synchronized(status) { status.forEach { (k, v) -> appendLine("$k  $v") } }
+            appendLine("--- 事件流水 ---")
+            synchronized(events) { events.forEach { appendLine(it) } }
+        }
+        runCatching { file.writeText(text) }
+        return file.absolutePath
+    }
+
+    private fun event(line: String) = synchronized(events) {
+        // 99 个站点 × 多步，留最近 400 条足够定位，不至于把内存耗光
+        if (events.size > 400) events.clear()
+        events += line
+    }
+
     private fun record(key: String, message: String) = synchronized(status) { status[key] = message }
 
     /**
      * 把一次采集请求交给 spider。返回的 JSON 与 type 1 CMS 同构，调用方直接复用那套解析。
      */
     suspend fun page(site: TvSite, params: Map<String, String>): String = withContext(Dispatchers.IO) {
+        val started = System.currentTimeMillis()
         try {
             val jar = ensureJar(site)
             jars[site.key] = jar
             val spider = instance(site, jar)
             val text = dispatch(spider, params)
-            record(site.key, "✓ 已运行（${describeOp(params)}，返回 ${text.length} 字节）")
+            val cost = System.currentTimeMillis() - started
+            record(site.key, "✓ 已运行（${describeOp(params)}，返回 ${text.length} 字节 · ${cost}ms）")
+            event("[${site.key}] ${describeOp(params)} ✓ ${text.length}B ${cost}ms")
             text
         } catch (t: Throwable) {
             val reason = unwrap(t)
+            val cost = System.currentTimeMillis() - started
             record(site.key, "✗ $reason")
+            // 完整链写进流水：设置页那行被 maxLines 裁掉的部分，在这里能看全
+            event("[${site.key}] ${describeOp(params)} ✗ ${cost}ms｜${chain(t)}")
             throw IOException("spider 执行失败：$reason")
         }
     }
@@ -94,15 +161,29 @@ object SpiderRuntime {
         ) {
             // 老缓存可能是可写的（升级前下的包），Android 14 会拒绝加载，顺手收紧权限。
             if (file.canWrite()) runCatching { file.setReadOnly() }
+            if (jarSummary.isBlank() || !jarSummary.contains(url)) {
+                jarSummary = "${url.substringAfterLast('/')} 命中缓存 ${file.length() / 1024}KB"
+            }
+            event("[${site.key}] 包命中缓存 ${file.name} ${file.length()}B")
             return file
         }
 
         val bytes = http.rawBytes(url, mapOf("User-Agent" to UA))
-        if (bytes.size < 8192) throw IOException("spider 包只有 ${bytes.size} 字节，不像有效 jar")
+        // 反爬会把包换成一张图：这种情况下 body 是 JPEG，长度也够大，光看大小判断不出来。
+        val looksImage = bytes.size > 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()
+        event("[${site.key}] 下载 ${url} → ${bytes.size}B${if (looksImage) "（内容像 JPEG 图片，站点在反爬）" else ""}")
+        if (looksImage) throw IOException("spider 包地址返回的是图片，不是 jar（站点反爬）")
+        if (bytes.size < 8192) {
+            jarSummary = "${url.substringAfterLast('/')} 只 ${bytes.size} 字节，不像有效 jar"
+            throw IOException("spider 包只有 ${bytes.size} 字节，不像有效 jar")
+        }
         val actual = bytes.md5()
         if (site.jarMd5.isNotBlank() && !site.jarMd5.equals(actual, ignoreCase = true)) {
+            jarSummary = "${url.substringAfterLast('/')} MD5 不符：期望 ${site.jarMd5.take(8)}… 实际 ${actual.take(8)}…"
+            event("[${site.key}] MD5 不符 期望 ${site.jarMd5} 实际 $actual")
             throw IOException("spider 包 MD5 不符：期望 ${site.jarMd5}，实际 $actual")
         }
+        jarSummary = "${url.substringAfterLast('/')} 下载 ${bytes.size / 1024}KB MD5 ${actual.take(8)}…✓"
         // Android 14（targetSdk 34）起 DexClassLoader 拒绝加载「可写目录里的 dex」，
         // 会抛 SecurityException: Writable dex file ... is not allowed。
         // 包落盘后立刻设成只读就通得过这条校验；换包时先把只读位摘掉再覆盖。
@@ -126,7 +207,15 @@ object SpiderRuntime {
             runCatching {
                 val init = loader.loadClass("com.github.catvod.spider.Init")
                 init.getMethod("init", Context::class.java).invoke(null, app)
-            }.onFailure { Log.w(TAG, "Init.init 跳过：${unwrap(it)} ｜ 链：${chain(it)}") }
+            }.onFailure {
+                val why = unwrap(it)
+                Log.w(TAG, "Init.init 跳过：$why ｜ 链：${chain(it)}")
+                event("[init] Init.init 失败：${chain(it)}")
+                // 加固包在这里失败几乎等价于「这个包跑不动」：.so 架构不对 / 解包被拦
+                if (why.contains("UnsatisfiedLinkError") || why.contains("ExceptionInInitializerError")) {
+                    initFailure = why
+                }
+            }
             loader
         }
 
@@ -136,7 +225,9 @@ object SpiderRuntime {
         val clz = try {
             loader.loadClass(className)
         } catch (e: ClassNotFoundException) {
-            throw IOException("包里没有 $className（配置的 api 与包内类名不一致）")
+            // 加固包的真实原因藏在 Init.init 里：native 层没起来，真类就永远解不出来
+            val why = initFailure?.let { "；包初始化也失败了：$it" }.orEmpty()
+            throw IOException("包里没有 $className（配置的 api 与包内类名不一致$why）")
         }
         val spider = clz.getDeclaredConstructor().newInstance() as? Spider
             ?: throw IOException("$className 不是 com.github.catvod.crawler.Spider 的子类")
@@ -205,6 +296,36 @@ object SpiderRuntime {
             current = current.cause
         }
         return parts.joinToString(" <- ")
+    }
+
+    // ------------------------------------------------------------ ext 兜底
+
+    /**
+     * 从 spider 站点的 `ext` 里挖出真实采集地址。
+     *
+     * 为什么值得挖：饭太硬这类接口有大量 `ext` 直接写着 `http://xxx/api.php/provide/vod/`
+     * 的"套壳站"——它们真正的数据源是标准苹果 CMS，spider 只是薄薄一层皮。
+     * 加固包的 native 层跑不起来时（模拟器 x86、部分机型 ABI 不匹配），这条路仍然能出片。
+     *
+     * ext 三种常见形态：纯 URL、`URL;md5;xxx`、JSON `{"api":"…"}`，统一按"第一个像采集接口的 http 串"处理。
+     */
+    fun extApi(ext: String): String? {
+        if (ext.isBlank()) return null
+        val candidates = Regex("""https?://[^\s"'<}\\]+""").findAll(ext)
+        for (match in candidates) {
+            val url = match.value.substringBefore(';').trimEnd(',', '}', ')', ']').trim()
+            // 只认"看起来像采集接口"的：避免把播放直链、图片地址、站点主页误当 API
+            val looksApi = listOf("api.php", "/api/", "provide/vod", "vod", "json.php", "cms")
+                .any { url.contains(it, ignoreCase = true) }
+            if (looksApi) return url
+        }
+        return null
+    }
+
+    /** 兜底成功时改写站点结局，设置页那一列一眼能看出"这个站是靠 ext 直连救回来的"。 */
+    fun markFallback(key: String, api: String, count: Int) {
+        record(key, "↩ spider 不可用，ext 直连可用（${count} 条 · ${api.take(60)}）")
+        event("[$key] ext 直连兜底成功 $api → ${count} 条")
     }
 
     // ------------------------------------------------------------------ hash
