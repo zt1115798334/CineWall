@@ -119,3 +119,14 @@ dexdump -f out/classes.dex | Select-String 'Class descriptor'
 - 仅 ARM .so 的加固包永久无解（不合规逆向除外）。
 - Python 通路需要 chaquo（+约 20 MB，且涉及 Python 运行时许可），QuickJS 可用 `quickjs-api.jar`（823 KB）后置。
 - 部分 spider 依赖 Android UI（`Context`、`WebView`、主线程），在 App 内运行正常，在桌面 JVM 不可行。
+## 9. CineWall 当前实现进度（2026-12-30）
+
+本轮已在 CineWall main 完成配置层的第一步：
+
+- `LoadedConfig.spiderSources` 独立保留 `type=3` Java Spider 描述，不再只在字符串诊断中丢失信息；
+- 每条描述保留 `key/name/api/ext`，以及顶层 `spider` 包地址和 `;md5;` 校验值；
+- 设置页单独列出已识别的 Java Spider 数量、类名、包地址和 ext 不执行提示；
+- 这批描述尚未加入普通 `TvSite` 列表，因此不会误交给 `CmsClient` 当作 HTTP CMS 请求；
+- 导航页解析补充了复制按钮常见 `copy(...)` / `clipboard.writeText(...)` 静态调用提取。
+
+**明确边界：本轮没有实现 DexClassLoader 加载，也没有调用 Spider 方法。** 这不是 Java Spider 已经可用的版本。下一步必须先补齐 CineWall 自有的宿主 API 兼容层（`com.github.catvod.crawler.Spider`、网络接口和 JSON 结果契约），再通过未加固 Demo 包验证。远程 Spider 是第三方代码，正式执行前还应加入用户可见的来源信任/启用控制，并校验配置提供的 MD5。
