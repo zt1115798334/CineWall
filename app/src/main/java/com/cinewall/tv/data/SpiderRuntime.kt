@@ -126,7 +126,7 @@ object SpiderRuntime {
             runCatching {
                 val init = loader.loadClass("com.github.catvod.spider.Init")
                 init.getMethod("init", Context::class.java).invoke(null, app)
-            }.onFailure { Log.w(TAG, "Init.init 跳过：${it.javaClass.simpleName} ${it.message}") }
+            }.onFailure { Log.w(TAG, "Init.init 跳过：${unwrap(it)} ｜ 链：${chain(it)}") }
             loader
         }
 
@@ -192,6 +192,19 @@ object SpiderRuntime {
         val message = current.message?.take(180)
         return if (message.isNullOrBlank()) current.javaClass.simpleName
         else "${current.javaClass.simpleName}: $message"
+    }
+
+    /** 完整 cause 链：反射包装下的真实原因（比如 UnsatisfiedLinkError）只看顶层是看不到的。 */
+    private fun chain(t: Throwable): String {
+        val parts = mutableListOf<String>()
+        var current: Throwable? = t
+        val seen = mutableSetOf<Throwable>()
+        while (current != null && seen.add(current)) {
+            val message = current.message?.take(120).orEmpty()
+            parts += "${current.javaClass.simpleName}($message)"
+            current = current.cause
+        }
+        return parts.joinToString(" <- ")
     }
 
     // ------------------------------------------------------------------ hash

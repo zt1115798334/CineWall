@@ -87,6 +87,18 @@ powershell -File tools\emu-selfcheck.ps1 -Apk dist\CineWall-0.8.1-debug.apk
 
 顺带记一个 targetSdk 34 的坑：`DexClassLoader` 拒绝加载可写目录里的 dex（`SecurityException: Writable dex file ... is not allowed`）。`SpiderRuntime.ensureJar` 落盘后会立刻 `setReadOnly()`，换包时先摘只读位再覆盖；老缓存若还是可写，走缓存命中分支时也会顺手收紧。
 
+### 用明文 spider 证明运行桥本身是通的
+
+加固包在 x86 上过不了 ABI，但「运行桥」和「加固」是两件事，可以拆开验：`tools/spiderlab-plain/` 里放了一个自己造的明文 spider（`com.test.FakeSpider`，不带 .so、不加密，返回固定的 JSON）。
+
+```powershell
+pwsh -NoProfile -File tools\spiderlab-plain\build.ps1     # 产出 out\spider.jar + out\tv.json
+python -m http.server 8899 --bind 0.0.0.0 --directory tools\spiderlab-plain\out
+# App 的「资源接口」填 http://10.0.2.2:8899/tv.json（10.0.2.2 是模拟器眼里的宿主机）
+```
+
+实测结果（android-34 / google_apis / x86_64）：设置页解析出 1 个 type 3 站点，jar 落到 `files/spiders/`（只读，23084 字节），dex 加载并生成 `oat/`，影视墙输出 **`影视墙就绪：1 行 / 8 张海报`**，行标题 `本地明文源 · 8 部`，点开详情能看到 `本地测试影片 1 / 2026 · 本地 · 测试` 与线路 `本地线路`。也就是说 `CmsClient → SpiderRuntime.page → Spider.homeContent → parseJson → WallLoader → DetailScreen` 整条链路是通的，唯一卡住的是加固包的 ARM native 层。
+
 > 官方 `android-emulator-container-scripts`（Docker 容器化模拟器）在本项目环境下不可用：它要求 Linux + `/dev/kvm`，并明确不支持 Windows/macOS 的 Docker Desktop 做 KVM 加速。这里走 SDK 原生模拟器（WHPX 加速），功能等价、少一层容器。
 
 ## 构建

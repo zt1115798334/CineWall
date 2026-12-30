@@ -1,0 +1,1 @@
+{"spider":"http://10.0.2.2:8899/spider.jar","sites":[{"key":"fake","name":"本地明文源","type":3,"api":"com.test.FakeSpider","searchable":1,"quickSearch":1}],"lives":[]}
