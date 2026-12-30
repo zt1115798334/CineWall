@@ -1,0 +1,123 @@
+package com.cinewall.tv.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.cinewall.tv.AppState
+import com.cinewall.tv.Screen
+
+@Composable
+fun ConfigScreen(state: AppState) {
+    BackHandler { state.navigate(Screen.Wall) }
+
+    var configUrl by remember { mutableStateOf(state.configUrl) }
+    var serverUrl by remember { mutableStateOf(state.serverUrl) }
+
+    Column(Modifier.fillMaxSize().background(Bg).padding(horizontal = 48.dp, vertical = 36.dp)) {
+        Text("资源接口", color = Gold, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "支持 TVBox type 0（XML CMS）与 type 1（JSON CMS）；多仓配置（urls 数组）会自动展开。" +
+                "type 3 的 jar 源本版本不支持，会被自动跳过。",
+            color = TextDim,
+            fontSize = 13.sp
+        )
+        Spacer(Modifier.height(24.dp))
+
+        TextField(
+            value = configUrl,
+            onValueChange = { configUrl = it },
+            singleLine = true,
+            label = { Text("资源接口地址（饭太硬单仓/多仓 JSON，或 /api/v1/tvbox/config）") },
+            modifier = Modifier.widthIn(max = 900.dp).fillMaxWidth(),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = CardBg,
+                unfocusedContainerColor = CardBg,
+                focusedTextColor = TextMain,
+                unfocusedTextColor = TextMain,
+                cursorColor = Gold,
+                focusedLabelColor = Gold,
+                unfocusedLabelColor = TextDim
+            )
+        )
+
+        Spacer(Modifier.height(14.dp))
+
+        TextField(
+            value = serverUrl,
+            onValueChange = { serverUrl = it },
+            singleLine = true,
+            label = { Text("增强服务地址（选填，例如 http://192.168.1.11:18091）") },
+            modifier = Modifier.widthIn(max = 900.dp).fillMaxWidth(),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = CardBg,
+                unfocusedContainerColor = CardBg,
+                focusedTextColor = TextMain,
+                unfocusedTextColor = TextMain,
+                cursorColor = Gold,
+                focusedLabelColor = Gold,
+                unfocusedLabelColor = TextDim
+            )
+        )
+
+        Spacer(Modifier.height(20.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(
+                onClick = { state.saveConfig(configUrl, serverUrl) },
+                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Color(0xFF17130E))
+            ) {
+                Text("保存并加载", fontSize = 14.sp)
+            }
+            TextButton(onClick = { configUrl = "http://192.168.1.11:18091/api/v1/tvbox/config" }) {
+                Text("填入 MediaFusion 示例", color = TextDim, fontSize = 13.sp)
+            }
+            TextButton(onClick = { state.navigate(Screen.Wall) }) {
+                Text("返回影视墙", color = Gold, fontSize = 14.sp)
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+        Text(state.status, color = TextDim, fontSize = 13.sp)
+
+        if (state.sites.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            Text("已识别站点（${state.sites.size}）", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(8.dp))
+            state.sites.take(12).forEach { site ->
+                Text(
+                    text = "· ${site.name}   [type ${site.type}]   ${site.api}",
+                    color = Color(0xFFC2C2CC),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}

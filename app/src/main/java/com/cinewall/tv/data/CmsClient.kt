@@ -1,0 +1,189 @@
+package com.cinewall.tv.data
+
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.w3c.dom.Element
+import org.xml.sax.InputSource
+import java.io.IOException
+import java.io.StringReader
+import java.util.concurrent.TimeUnit
+import javax.xml.parsers.DocumentBuilderFactory
+
+/**
+ * TVBox `type 0/1` 采集客户端。
+ *
+ * 线上契约（按 TVBoxOSC 实测，不要按通用 CMS 文档假设）：
+ *  - 首页      GET api            （无参数）
+ *  - 分类页    GET api?ac=detail&t=<type_id>&pg=<n>
+ *  - 搜索      GET api?wd=<kw>&ac=detail&pg=<n>
+ *  - 详情      GET api?ac=detail&ids=<id>
+ *
+ * 站点 `api` 自身可能已带 `?ac=list` 之类的参数，所以必须增删 query 参数，
+ * 不能把 `?ac=detail` 直接拼在字符串后面。
+ */
+class CmsClient {
+
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
+        .build()
+
+    /** 拉取任意地址（用于配置/多仓），不带采集语义。 */
+    suspend fun raw(url: String, header: Map<String, String> = emptyMap()): String =
+        withContext(Dispatchers.IO) {
+            val httpUrl = url.toHttpUrlOrNull() ?: throw IOException("地址无效：$url")
+            val builder = Request.Builder().url(httpUrl)
+            header.forEach { (k, v) -> builder.header(k, v) }
+            http.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                resp.body?.string().orEmpty()
+            }
+        }
+
+    /** 按站点 header 与 base url 发采集请求。 */
+    suspend fun request(site: TvSite, params: Map<String, String>): String =
+        withContext(Dispatchers.IO) {
+            val parsed = site.api.toHttpUrlOrNull()
+                ?: throw IOException("采集接口地址无效：${site.api}")
+            val builder = parsed.newBuilder()
+            params.forEach { (k, v) ->
+                builder.removeAllQueryParameters(k)
+                builder.addQueryParameter(k, v)
+            }
+            val requestBuilder = Request.Builder().url(builder.build())
+            site.header.forEach { (k, v) -> requestBuilder.header(k, v) }
+            http.newCall(requestBuilder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                resp.body?.string().orEmpty()
+            }
+        }
+
+    suspend fun page(site: TvSite, params: Map<String, String>): CmsPage {
+        val text = request(site, params)
+        return if (site.type == 0) parseXml(text) else parseJson(text)
+    }
+
+    suspend fun home(site: TvSite): CmsPage = page(site, emptyMap())
+
+    suspend fun category(site: TvSite, typeId: String, page: Int): CmsPage =
+        page(site, mapOf("ac" to "detail", "t" to typeId, "pg" to page.toString()))
+
+    suspend fun search(site: TvSite, keyword: String, page: Int): CmsPage =
+        page(site, mapOf("wd" to keyword, "ac" to "detail", "pg" to page.toString()))
+
+    suspend fun detail(site: TvSite, id: String): Vod? =
+        page(site, mapOf("ac" to "detail", "ids" to id)).list.firstOrNull()
+
+    // ---------------------------------------------------------------- JSON
+
+    private fun parseJson(text: String): CmsPage {
+        val root = runCatching { JsonParser.parseString(text) }.getOrNull()
+        if (root == null || !root.isJsonObject) return CmsPage()
+        val obj = root.asJsonObject
+        val classes = obj.arr("class").mapNotNull { element ->
+            if (!element.isJsonObject) return@mapNotNull null
+            val o = element.asJsonObject
+            val id = o.str("type_id", "id")
+            if (id.isEmpty()) return@mapNotNull null
+            VodClass(id, o.str("type_name", "name").ifEmpty { id })
+        }
+        val list = obj.arr("list").mapNotNull { element ->
+            if (element.isJsonObject) parseVod(element.asJsonObject) else null
+        }
+        val pg = obj.intOr("page", 1)
+        val pageCount = obj.intOr("pagecount", obj.intOr("total", 1)).coerceAtLeast(1)
+        return CmsPage(classes, list, pg, pageCount)
+    }
+
+    private fun parseVod(o: JsonObject): Vod? {
+        val id = o.str("vod_id", "id")
+        val name = o.str("vod_name", "name")
+        if (id.isEmpty() && name.isEmpty()) return null
+        return Vod(
+            id = id.ifEmpty { name },
+            name = name,
+            pic = o.str("vod_pic", "pic"),
+            remarks = o.str("vod_remarks", "note", "vod_note"),
+            year = o.str("vod_year", "year"),
+            area = o.str("vod_area", "area"),
+            actor = o.str("vod_actor", "actor"),
+            director = o.str("vod_director", "director"),
+            content = stripHtml(o.str("vod_content", "des", "vod_blurb")),
+            playFrom = o.str("vod_play_from"),
+            playUrl = o.str("vod_play_url"),
+            typeName = o.str("type_name", "vod_class"),
+            score = o.str("vod_score", "score")
+        )
+    }
+
+    // ----------------------------------------------------------------- XML
+
+    private fun parseXml(text: String): CmsPage {
+        val doc = runCatching {
+            DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(InputSource(StringReader(text)))
+        }.getOrNull() ?: return CmsPage()
+
+        val classes = mutableListOf<VodClass>()
+        val tys = doc.getElementsByTagName("ty")
+        for (i in 0 until tys.length) {
+            val element = tys.item(i) as? Element ?: continue
+            val id = element.getAttribute("id").ifEmpty { element.textContent.trim() }
+            val name = element.textContent.trim().ifEmpty { id }
+            if (id.isNotEmpty()) classes.add(VodClass(id, name))
+        }
+
+        val list = mutableListOf<Vod>()
+        val videos = doc.getElementsByTagName("video")
+        for (i in 0 until videos.length) {
+            val video = videos.item(i) as? Element ?: continue
+            val id = childText(video, "id")
+            val name = childText(video, "name")
+            if (id.isEmpty() && name.isEmpty()) continue
+
+            // <dd flag="线路">集名$url#...</dd>，按 flag 分组后再拼成 $$$ 结构
+            val byFlag = LinkedHashMap<String, MutableList<String>>()
+            val dds = video.getElementsByTagName("dd")
+            for (j in 0 until dds.length) {
+                val dd = dds.item(j) as? Element ?: continue
+                val flag = dd.getAttribute("flag").ifEmpty { "线路1" }
+                val body = dd.textContent.trim()
+                if (body.isEmpty()) continue
+                byFlag.getOrPut(flag) { mutableListOf() }.add(body)
+            }
+            list.add(
+                Vod(
+                    id = id.ifEmpty { name },
+                    name = name,
+                    pic = childText(video, "pic"),
+                    remarks = childText(video, "note"),
+                    year = childText(video, "year"),
+                    area = childText(video, "area"),
+                    actor = childText(video, "actor"),
+                    director = childText(video, "director"),
+                    content = stripHtml(childText(video, "des")),
+                    typeName = childText(video, "type"),
+                    playFrom = byFlag.keys.joinToString("$$$"),
+                    playUrl = byFlag.values.joinToString("$$$") { it.joinToString("#") }
+                )
+            )
+        }
+        return CmsPage(classes, list)
+    }
+
+    private fun childText(parent: Element, tag: String): String {
+        val nodes = parent.getElementsByTagName(tag)
+        return if (nodes.length > 0) nodes.item(0).textContent.trim() else ""
+    }
+
+    private fun stripHtml(text: String): String = text
+        .replace(Regex("<[^>]*>"), " ")
+        .replace("&nbsp;", " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+}

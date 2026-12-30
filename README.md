@@ -1,0 +1,84 @@
+# CineWall（影壁）
+
+面向电视（Android TV / 盒子）的影视聚合客户端：**用 TVBox 的采集接口，做海报墙的首屏体验**。
+
+- 配置任意 TVBox `type 0`（XML CMS）/ `type 1`（JSON CMS）接口，如「饭太硬」单仓或多仓 JSON；
+- 首屏就是横向多行海报墙，遥控器焦点放大、沉浸式详情背景；
+- 详情页直接给线路与选集，点开即播（Media3 ExoPlayer）。
+
+## 当前版本（v0.1.0）已实现
+
+| 能力 | 说明 |
+| --- | --- |
+| 资源接口配置 | 支持单仓 `{"sites":[...]}`、多仓 `{"urls":[...]}`（自动二次拉取展开），只保留 type 0/1 |
+| 采集契约 | 首页 `GET api`（无参）、分类 `ac=detail&t&pg`、搜索 `wd&ac=detail&pg`、详情 `ac=detail&ids` |
+| 影视墙 | 每个站点并发取首页 → 一行海报；首页为空时回退到该站第一个分类 |
+| 沉浸式详情 | 海报满屏模糊 + 纵向/横向渐变压暗 + 前景信息卡 |
+| 播放 | `vod_play_from` / `vod_play_url` 按 `$$$`、`#`、`$` 解析线路与选集，Media3 播放 |
+| 存储 | 资源接口地址、增强服务地址持久化到 SharedPreferences |
+
+## 尚未实现（路线图）
+
+1. 分类页（点分类进入网格 + 无限翻页）
+2. 全局搜索（多站点聚合、结果去重）
+3. 收藏 / 历史 / 继续观看
+4. 增强服务：`/api/v1/tvbox/wall` 整墙聚合 + TMDB backdrop/评分 + 海报缓存代理
+5. `type 3` jar spider（`DexClassLoader` 加载 `com.github.catvod.crawler.Spider`）
+
+## 构建
+
+要求：JDK 17+，Android SDK（platform 34、build-tools 34.0.0）。
+
+```powershell
+.\gradlew assembleDebug
+```
+
+产物：`app\build\outputs\apk\debug\app-debug.apk`
+
+安装到电视：
+
+```powershell
+adb connect 192.168.1.x:5555
+adb install -r app\build\outputs\apk\debug\app-debug.apk
+```
+
+或用 U 盘拷 APK 到电视直接安装（设置里允许安装未知来源）。
+
+电视上用遥控器输入长地址基本不可行，可以直接从命令行注入配置：
+
+```powershell
+adb shell am start -n com.cinewall.tv.debug/com.cinewall.tv.MainActivity `
+  --es config "http://192.168.1.11:18091/api/v1/tvbox/config"
+```
+
+## 配置示例
+
+资源接口填你自己的 MediaFusion：
+
+```
+http://192.168.1.11:18091/api/v1/tvbox/config
+```
+
+或填任意饭太硬单仓/多仓 JSON 地址。多仓会自动展开成多个站点，每个源在墙上各占一行。
+
+## 代码结构
+
+```
+app/src/main/java/com/cinewall/tv/
+├── MainActivity.kt        # 三屏状态机入口
+├── AppState.kt            # 全局状态 + 加载/打开详情/播放
+├── PlayerActivity.kt      # Media3 全屏播放
+├── data/
+│   ├── Models.kt          # TvSite / Vod / CmsPage / WallRow / PlayLine
+│   ├── Jsonx.kt           # 容错读取 JSON 字段
+│   ├── CmsClient.kt       # type 0/1 采集客户端 + XML/JSON 解析
+│   ├── ConfigLoader.kt    # 单仓/多仓配置解析
+│   ├── WallLoader.kt      # 影视墙数据装配（并发）
+│   ├── PlayParser.kt      # $$$ / # / $ 播放结构解析
+│   └── Store.kt           # 地址持久化
+└── ui/
+    ├── Theme.kt           # 暗色 + 金色点缀
+    ├── WallScreen.kt      # 海报墙
+    ├── DetailScreen.kt    # 沉浸式详情
+    └── ConfigScreen.kt    # 资源设置
+```

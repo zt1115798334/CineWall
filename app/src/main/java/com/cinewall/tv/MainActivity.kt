@@ -1,0 +1,54 @@
+package com.cinewall.tv
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import com.cinewall.tv.ui.CineWallTheme
+import com.cinewall.tv.ui.ConfigScreen
+import com.cinewall.tv.ui.DetailScreen
+import com.cinewall.tv.ui.WallScreen
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var state: AppState
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        state = AppState(applicationContext)
+        applyLaunchConfig(intent)
+        state.boot()
+
+        setContent {
+            CineWallTheme {
+                when (state.screen) {
+                    Screen.Wall -> WallScreen(state)
+                    Screen.Config -> ConfigScreen(state)
+                    Screen.Detail -> DetailScreen(state)
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        applyLaunchConfig(intent)
+    }
+
+    /**
+     * 电视上用遥控器输入长地址基本不可行，所以支持命令行注入：
+     * adb shell am start -n com.cinewall.tv/.MainActivity --es config "http://192.168.1.11:18091/api/v1/tvbox/config"
+     */
+    private fun applyLaunchConfig(intent: Intent?) {
+        val config = intent?.getStringExtra(EXTRA_CONFIG).orEmpty().trim()
+        if (config.isNotEmpty() && config != state.configUrl) {
+            val server = intent?.getStringExtra(EXTRA_SERVER).orEmpty().trim()
+            state.saveConfig(config, server.ifEmpty { state.serverUrl })
+        }
+    }
+
+    companion object {
+        const val EXTRA_CONFIG = "config"
+        const val EXTRA_SERVER = "server"
+    }
+}
