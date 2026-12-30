@@ -104,6 +104,10 @@ private fun Header(state: AppState) {
         Text("CineWall", color = Gold, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.width(12.dp))
         Text("影壁", color = TextDim, fontSize = 15.sp)
+        if (state.wallEnhanced) {
+            Spacer(Modifier.width(8.dp))
+            Text("· 增强墙", color = Gold, fontSize = 12.sp)
+        }
         Spacer(Modifier.weight(1f))
         Text(
             text = state.status,

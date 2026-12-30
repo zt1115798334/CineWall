@@ -59,12 +59,12 @@ fun DetailScreen(state: AppState) {
     val resumeEntry = state.historyFor(vod, site)
 
     Box(Modifier.fillMaxSize().background(Bg)) {
-        // 沉浸式背景：源站竖版海报撑满 + 强模糊 + 多层渐变压暗
+        // 沉浸式背景：优先 TMDB 横版剧照（增强服务提供），没有才退回竖版海报
         AsyncImage(
-            model = vod.pic,
+            model = vod.backdrop.ifBlank { vod.pic },
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().blur(28.dp).alpha(0.45f)
+            modifier = Modifier.fillMaxSize().blur(28.dp).alpha(0.5f)
         )
         Box(
             Modifier.fillMaxSize().background(

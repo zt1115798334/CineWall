@@ -101,7 +101,7 @@ class CmsClient {
         return CmsPage(classes, list, pg, pageCount)
     }
 
-    private fun parseVod(o: JsonObject): Vod? {
+    fun parseVod(o: JsonObject): Vod? {
         val id = o.str("vod_id", "id")
         val name = o.str("vod_name", "name")
         if (id.isEmpty() && name.isEmpty()) return null
@@ -109,6 +109,7 @@ class CmsClient {
             id = id.ifEmpty { name },
             name = name,
             pic = o.str("vod_pic", "pic"),
+            backdrop = o.str("vod_backdrop", "backdrop"),
             remarks = o.str("vod_remarks", "note", "vod_note"),
             year = o.str("vod_year", "year"),
             area = o.str("vod_area", "area"),

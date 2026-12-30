@@ -6,7 +6,7 @@
 - 首屏就是横向多行海报墙，遥控器焦点放大、沉浸式详情背景；
 - 详情页直接给线路与选集，点开即播（Media3 ExoPlayer）。
 
-## 当前版本（v0.3.0）已实现
+## 当前版本（v0.4.0）已实现
 
 | 能力 | 说明 |
 | --- | --- |
@@ -20,15 +20,19 @@
 | 继续观看 | 播放器在 `onPause/onDestroy` 落库进度（线路、集数、集名、集地址、毫秒位），影视墙首行与详情页都能一键续播 |
 | 播放 | `vod_play_from` / `vod_play_url` 按 `$$$`、`#`、`$` 解析线路与选集，Media3 播放 |
 | 存储 | 配置 + 收藏 + 历史统一存 SharedPreferences（JSON），不引 Room/KSP |
+| 增强影视墙 | 填了增强服务地址（MediaFusion）时，改由 `GET /api/v1/tvbox/wall` 一次返回整墙：自带 `vod_backdrop` 横版剧照与播放线路，标题栏显示「· 增强墙」 |
+
+增强墙的降级：增强服务不可达时自动回到"各源并发拉首页"的本地模式，不影响使用。
+详情页背景优先用 `vod_backdrop`（TMDB 剧照），缺失才退回竖版海报。
 
 进度说明：历史记录保留**最近 100 条**，同一部片只留一条（按 `siteKey + vodId` 覆盖）；续播时若源站直链已过期，会提示回详情重新选线路。
 
 ## 尚未实现（路线图）
 
-1. 增强服务：`/api/v1/tvbox/wall` 整墙聚合 + TMDB backdrop/评分 + 海报缓存代理
-2. `type 3` jar spider（`DexClassLoader` 加载 `com.github.catvod.crawler.Spider`）
-3. 搜索分页（当前每站只取第 1 页）
-4. 播放解析接口（pars）：非直链源需要 jx 解析
+1. `type 3` jar spider（`DexClassLoader` 加载 `com.github.catvod.crawler.Spider`）
+2. 搜索分页（当前每站只取第 1 页）
+3. 播放解析接口（pars）：非直链源需要 jx 解析
+4. 海报缓存代理（服务端把源站图按 480×720 规整后下发）
 
 ## 构建
 

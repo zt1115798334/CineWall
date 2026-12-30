@@ -13,6 +13,7 @@ import com.cinewall.tv.data.HistoryEntry
 import com.cinewall.tv.data.Library
 import com.cinewall.tv.data.PlayLine
 import com.cinewall.tv.data.SearchLoader
+import com.cinewall.tv.data.ServerWall
 import com.cinewall.tv.data.SourcedVod
 import com.cinewall.tv.data.Store
 import com.cinewall.tv.data.StoredSite
@@ -45,6 +46,7 @@ class AppState(private val context: Context) {
     private val configLoader = ConfigLoader(cms)
     private val wallLoader = WallLoader(cms)
     private val searchLoader = SearchLoader(cms)
+    private val serverWall = ServerWall(cms)
 
     var screen by mutableStateOf<Screen>(Screen.Wall)
         private set
@@ -66,6 +68,10 @@ class AppState(private val context: Context) {
         private set
 
     var loading by mutableStateOf(false)
+        private set
+
+    /** 影视墙是否来自增强服务（true = 有 backdrop/播放线路，一次请求拿整墙）。 */
+    var wallEnhanced by mutableStateOf(false)
         private set
 
     var status by mutableStateOf("尚未加载资源接口")
@@ -147,32 +153,70 @@ class AppState(private val context: Context) {
     }
 
     fun load() {
-        if (configUrl.isBlank()) {
-            status = "请先填写资源接口地址"
+        if (configUrl.isBlank() && serverUrl.isBlank()) {
+            status = "请先填写资源接口地址（或只填增强服务地址）"
             return
         }
         scope.launch {
             loading = true
+            wallEnhanced = false
             status = "正在拉取资源接口…"
-            val loaded = runCatching { configLoader.load(configUrl) }
-                .onFailure { status = "接口加载失败：${it.message}" }
-                .getOrDefault(emptyList())
-            sites = loaded
-            if (loaded.isEmpty()) {
+
+            val loaded = if (configUrl.isBlank()) {
+                emptyList()
+            } else {
+                runCatching { configLoader.load(configUrl) }
+                    .onFailure { status = "接口加载失败：${it.message}" }
+                    .getOrDefault(emptyList())
+            }
+
+            val merged = loaded.toMutableList()
+            val server = resolveServerSite()
+            if (server != null && merged.none { it.api.trimEnd('/') == server.api.trimEnd('/') }) {
+                merged.add(server)
+            }
+            sites = merged
+            if (merged.isEmpty()) {
                 loading = false
-                if (status.startsWith("正在")) status = "接口里没有可用的 type 0/1 站点"
+                status = "没有任何可用站点（接口为空，或只含 type>=3 的 jar 源）"
                 return@launch
             }
-            status = "已加载 ${loaded.size} 个站点，正在生成影视墙…"
-            runCatching { wallLoader.build(loaded) }
-                .onSuccess { built ->
-                    rows = built.rows
-                    siteClasses = built.classes
-                    status = "影视墙就绪：${built.rows.size} 行 / ${built.rows.sumOf { row -> row.items.size }} 张海报"
+
+            // 1) 优先用增强服务：一次请求拿整墙，且每条自带剧照与播放线路
+            if (server != null) {
+                status = "正在读取增强影视墙…"
+                val enhanced = runCatching { serverWall.load(serverUrl, server) }.getOrNull()
+                if (enhanced != null) {
+                    rows = enhanced.rows
+                    siteClasses = siteClasses + (server.key to enhanced.classes)
+                    wallEnhanced = true
+                    status = "增强影视墙：${enhanced.rows.size} 行 / " +
+                        "${enhanced.rows.sumOf { row -> row.items.size }} 张（含 TMDB 剧照）"
                 }
-                .onFailure { status = "影视墙生成失败：${it.message}" }
+            }
+
+            // 2) 没有增强服务或它挂了，退回各源并发取首页
+            if (rows.isEmpty()) {
+                val targets = if (loaded.isEmpty()) merged else loaded
+                status = "已加载 ${targets.size} 个站点，正在生成影视墙…"
+                runCatching { wallLoader.build(targets) }
+                    .onSuccess { built ->
+                        rows = built.rows
+                        siteClasses = siteClasses + built.classes
+                        status = "影视墙就绪：${built.rows.size} 行 / " +
+                            "${built.rows.sumOf { row -> row.items.size }} 张海报"
+                    }
+                    .onFailure { status = "影视墙生成失败：${it.message}" }
+            }
             loading = false
         }
+    }
+
+    /** 增强服务本身也是一个标准 type 1 CMS，所以拼一个伪站点给详情/分类/搜引用。 */
+    private fun resolveServerSite(): TvSite? {
+        val base = serverUrl.trim().trimEnd('/')
+        if (base.isEmpty()) return null
+        return TvSite(key = "mediafusion", name = "MediaFusion 增强", api = "$base/api/v1/tvbox/vod", type = 1)
     }
 
     fun openDetail(vod: Vod, site: TvSite) {

@@ -43,7 +43,8 @@ fun ConfigScreen(state: AppState) {
         Spacer(Modifier.height(8.dp))
         Text(
             "支持 TVBox type 0（XML CMS）与 type 1（JSON CMS）；多仓配置（urls 数组）会自动展开。" +
-                "type 3 的 jar 源本版本不支持，会被自动跳过。",
+                "type 3 的 jar 源本版本不支持，会被自动跳过。\n" +
+                "若填了增强服务地址（MediaFusion），影视墙改由它一次返回：自带 TMDB 横版剧照与播放线路。",
             color = TextDim,
             fontSize = 13.sp
         )
@@ -72,8 +73,7 @@ fun ConfigScreen(state: AppState) {
             value = serverUrl,
             onValueChange = { serverUrl = it },
             singleLine = true,
-            label = { Text("增强服务地址（选填，例如 http://192.168.1.11:18091）") },
-            modifier = Modifier.widthIn(max = 900.dp).fillMaxWidth(),
+            label = { Text("增强服务地址（选填，例如 http://192.168.1.11:18091）") },            modifier = Modifier.widthIn(max = 900.dp).fillMaxWidth(),
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = CardBg,
                 unfocusedContainerColor = CardBg,

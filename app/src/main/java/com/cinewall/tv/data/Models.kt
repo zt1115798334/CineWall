@@ -16,6 +16,8 @@ data class Vod(
     val id: String,
     val name: String,
     val pic: String = "",
+    /** 横版剧照：只有增强服务（TMDB）能给，普通 CMS 源为空。 */
+    val backdrop: String = "",
     val remarks: String = "",
     val year: String = "",
     val area: String = "",
