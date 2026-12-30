@@ -168,11 +168,27 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
         HREF.findAll(html).forEach { seen[it.groupValues[1].trim()] = true }
         RAW_URL.findAll(html).forEach { seen[it.value.trim()] = true }
         return seen.keys
-            .map { if (it.startsWith("http")) it else resolve(base, it) }
-            .filter { it.startsWith("http") }
+            .map(::decodeCandidate)
+            .map { resolve(base, it) }
+            .mapNotNull { it.toHttpUrlOrNull()?.toString() }
             .filter { it != base }
             .filterNot { ASSET.containsMatchIn(it) }
             .distinct()
+    }
+
+    private fun decodeCandidate(value: String): String {
+        var result = value.trim()
+            .replace("\\/", "/")
+            .replace("\\u0026", "&", ignoreCase = true)
+            .replace("\\x26", "&", ignoreCase = true)
+            .replace("&amp;", "&", ignoreCase = true)
+            .replace("&#38;", "&")
+            .replace("&quot;", "\"", ignoreCase = true)
+            .replace("&#39;", "'", ignoreCase = true)
+        result = result.replace(Regex("""\\u([0-9a-fA-F]{4})""")) { match ->
+            match.groupValues[1].toInt(16).toChar().toString()
+        }
+        return result.trim().trimEnd(';', ',', ')')
     }
 
     private fun parseSites(obj: JsonObject): List<TvSite> =
@@ -201,14 +217,22 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
         }
 
     private fun resolve(base: String, relative: String): String {
-        val httpUrl = base.toHttpUrlOrNull() ?: return relative
-        return httpUrl.resolve(relative)?.toString() ?: relative
+        val httpUrl = base.toHttpUrlOrNull() ?: return ""
+        val candidate = relative.trim()
+        if (candidate.isEmpty() || candidate.startsWith("#") ||
+            candidate.startsWith("javascript:", true) ||
+            candidate.startsWith("data:", true) ||
+            candidate.startsWith("mailto:", true)
+        ) return ""
+        return httpUrl.resolve(candidate)?.takeIf {
+            it.scheme == "http" || it.scheme == "https"
+        }?.toString().orEmpty()
     }
 
     private companion object {
         const val MIME_IMAGE = "image"
         const val MIME_ZIP = "zip"
-        const val MAX_LINKS = 8
+        const val MAX_LINKS = 32
         const val MAX_JAR_BYTES = 16 * 1024 * 1024
         const val BROWSER_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -216,7 +240,7 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
 
         val CLIPBOARD = Regex("""data-clipboard-text=["']([^"']+)["']""")
         val HREF = Regex("""href=["']([^"']+)["']""")
-        val RAW_URL = Regex("""https?://[^\s"'<>)\\]""")
+        val RAW_URL = Regex("""https?://[^\s"'<>)]{4,}""", RegexOption.IGNORE_CASE)
         val ASSET = Regex(
             """(?i)\.(css|js|png|jpg|jpeg|gif|svg|ico|woff2?|ttf)(\?|$)""" +
                 """|baidu\.com|cloudflare|google|gstatic|zstatic|jquery|googleapis"""
