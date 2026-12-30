@@ -120,17 +120,18 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             }
         }
 
+        val sites = obj.arr("sites")
+        val type3 = sites.count { it.isJsonObject && it.asJsonObject.intOr("type", 1) > 2 }
         if (added == 0) {
-            val sites = obj.arr("sites")
-            val type3 = sites.count { it.isJsonObject && it.asJsonObject.intOr("type", 1) > 2 }
             if (type3 > 0) {
                 val spider = obj.str("spider").substringBefore(';')
-                val verdict = if (spider.startsWith("http")) probeJar(spider) else ""
-                return Ingest(0, null, "${sites.size()} 个站点里 $type3 个是 type 3（spider），$verdict")
+                val verdict = if (spider.startsWith("http")) probeJar(spider) else "未提供可探测的 spider URL"
+                return Ingest(0, null, "${sites.size()} 个站点中有 $type3 个 type 3（Spider）；$verdict")
             }
-            return Ingest(0, null, if (sites.size() > 0) "${sites.size()} 个站点但都不是 HTTP CMS（type 0/1）" else "配置里没有 sites")
+            return Ingest(0, null, if (sites.size() > 0) "${sites.size()} 个站点，但没有可用的 HTTP CMS（type 0/1）" else "配置里没有 sites")
         }
-        return Ingest(added, null, "解析到 $added 个可用站点")
+        val skipped = if (type3 > 0) "；另有 $type3 个 type 3 暂未接入" else ""
+        return Ingest(added, null, "解析到 $added 个可用站点$skipped")
     }
 
     /** 判断 type 3 的 spider 包能不能跑：加固包（.so/.guard）当前版本无解，明文 dex 可接。 */
@@ -149,7 +150,7 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             names.any { it.endsWith(".so") } || names.any { it.endsWith(".guard") } ->
                 "spider 是加固包（native 加密），当前版本无法运行"
             names.any { it.endsWith(".dex") } || names.any { it.endsWith(".class") } ->
-                "spider 是明文 jar"
+                "spider 是明文代码包，但当前版本尚未实现 Java Spider 运行桥接"
             else -> "spider 包结构未知"
         }
     }.getOrElse { "spider 探测失败：${it.message}" }
