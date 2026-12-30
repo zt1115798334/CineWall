@@ -189,13 +189,16 @@ private fun EmptyWall(state: AppState) {
 @Composable
 private fun WallRowBlock(row: WallRow, firstCardFocus: FocusRequester, onOpen: (Vod) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-        Row(
-            modifier = Modifier.padding(start = Ui.pagePad, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(row.title, color = TextMain, fontSize = if (Ui.compact) 15.sp else 18.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.width(10.dp))
-            Text("${row.items.size} 部", color = TextDim, fontSize = 12.sp)
+        // 聚合墙按屏切成多行铺成网格，续行不重复挂标题（只留第一行的「全部影片 · N 部」）。
+        if (row.title.isNotBlank()) {
+            Row(
+                modifier = Modifier.padding(start = Ui.pagePad, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // 标题里已经写了总片数，不再挂「本行 N 部」——聚合墙的行只是分屏切片，
+                // 标 12 部会让人以为这面墙只有 12 部。
+                Text(row.title, color = TextMain, fontSize = if (Ui.compact) 15.sp else 18.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
         LazyRow(
             contentPadding = PaddingValues(horizontal = Ui.pagePad),

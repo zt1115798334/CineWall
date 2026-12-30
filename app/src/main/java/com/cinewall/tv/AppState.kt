@@ -38,6 +38,12 @@ import kotlinx.coroutines.launch
 /** 影视墙里最多铺几个 spider 站点：一个接口常有 99 个站，全铺会拖死电视。 */
 private const val SPIDER_WALL_MAX = 12
 
+/** 首页聚合行最多摆多少部片（跨源去重后的容量，远超单源一屏的量）。 */
+private const val AGG_LIMIT = 200
+
+/** 聚合墙每一行摆几张卡：再多就只剩横向滑，看不出「一面墙」。 */
+private const val WALL_ROW_SIZE = 12
+
 sealed interface Screen {
     data object Wall : Screen
     data object Config : Screen
@@ -115,6 +121,15 @@ class AppState(private val context: Context) {
 
     var rows by mutableStateOf<List<WallRow>>(emptyList())
         private set
+
+    /**
+     * 各源自己的货架，只留在内存里不直接上墙。
+     *
+     * 首页现在是「一部片一张卡」的聚合墙（跟影视仓一样）：同一部片在 6 个源里出现，
+     * 就只该有一张卡。但按源分行这层数据不能丢 —— 没有它就做不了同名合并，
+     * 也没法在某源刷新回来后只替换那一行。落盘存的也是它，聚合行在启动时重算。
+     */
+    private var wallSources: List<WallRow> = emptyList()
 
     /** site.key -> 分类表，影视墙加载时顺带带回。 */
     var siteClasses by mutableStateOf<Map<String, List<VodClass>>>(emptyMap())
@@ -214,11 +229,10 @@ class AppState(private val context: Context) {
         rememberFocus(origin.tag, rowKey, "${site.key}|${vod.id}")
         aggOrigin = origin
         aggVod = vod
-        // 聚合卡自带「哪几个站有这部片」，先把这些源直接摆上（0 延迟），
-        // 否则用户看到卡上写「4 源」、点进去却只有一个源，等搜索回来才补齐。
-        // 站点池要连"墙上的缓存行"一起用：冷启动时接口还没解析完，sites 可能还是空的，
-        // 而缓存行里的 TvSite 带着 jarUrl/md5/ext，够把 spider 站直接拉起来。
-        val sitePool = (sites + rows.map { it.site }).distinctBy { it.key }
+        // 站点池要连「墙的源行」一起用：首页只显示聚合行，站点的 TvSite 存在 wallSources 里
+        // （缓存行带着 jarUrl/md5/ext，够把 spider 站直接拉起来）；sites 在冷启动时还可能没解析完。
+        val sitePool = (sites + wallSources.map { it.site } + rows.map { it.site })
+            .distinctBy { it.key }
         val knownSites = if (vod.sourceKeys.size > 1) {
             val map = sitePool.associateBy { it.key }
             vod.sourceKeys.mapNotNull { map[it] }
@@ -386,9 +400,10 @@ class AppState(private val context: Context) {
             // 用户对「慢」的体感几乎全在「打开后十几秒空屏」，这一步能把空屏时间压到 0。
             if (rows.isEmpty()) {
                 val cached = runCatching { WallCache.load(context) }.getOrDefault(emptyList())
+                    .map { row -> row.copy(items = row.items.withProxy(imgProxy)) }
                 if (cached.isNotEmpty()) {
-                    rows = cached.map { row -> row.copy(items = row.items.withProxy(imgProxy)) }
-                    status = "已显示上次的 ${cached.size} 行（正在后台刷新…）"
+                    rows = publishWall(cached)
+                    status = "已显示上次的墙：${rows.sumOf { it.items.size }} 部片（正在后台刷新…）"
                 }
             }
 
@@ -442,18 +457,17 @@ class AppState(private val context: Context) {
                 status = "正在读取增强影视墙…"
                 val enhanced = runCatching { serverWall.load(serverUrl, server) }.getOrNull()
                 if (enhanced != null) {
-                    rows = enhanced.rows.map { row -> row.copy(items = row.items.withProxy(imgProxy)) }
+                    rows = publishWall(enhanced.rows.map { row -> row.copy(items = row.items.withProxy(imgProxy)) })
                     siteClasses = siteClasses + (server.key to enhanced.classes)
                     wallEnhanced = true
-                    status = "增强影视墙：${enhanced.rows.size} 行 / " +
-                        "${enhanced.rows.sumOf { row -> row.items.size }} 张（含 TMDB 剧照）" +
+                    status = "增强影视墙：${rows.sumOf { row -> row.items.size }} 部片（含 TMDB 剧照）" +
                         proxyNote()
                 }
             }
 
             // 2) 没有增强服务或它挂了，退回各源并发取首页
             val wallTargets = configured + spiderSites
-            if (rows.isEmpty()) {
+            if (wallSources.isEmpty()) {
                 val targets = if (configured.isEmpty() && spiderSites.isEmpty()) merged else wallTargets
                 status = "已加载 ${targets.size} 个站点，正在生成影视墙…"
                 // 流式：每站回来一行就铺一行，首屏不必等最慢那个 spider 站
@@ -462,24 +476,20 @@ class AppState(private val context: Context) {
                     wallLoader.build(targets) { row, classes ->
                         live[row.site.key] = row.copy(items = row.items.withProxy(imgProxy))
                         siteClasses = siteClasses + classes
-                        val list = live.values.toList()
-                        // 边出边重算聚合行：用户全程都能看到置顶的那行「聚合 · N 部片」，
-                        // 片数随着货架回来变多，而不是等最后一刻才出现。
-                        val agg = Aggregator.aggregateRow(list)
-                        rows = if (agg != null) listOf(agg) + list else list
-                        status = "已出 ${live.size} 行 / ${list.sumOf { it.items.size }} 张，仍在加载…"
+                        // 边出边重算聚合：首页那行「全部影片 · N 部」的片数随货源回来往上长，
+                        // 而不是等最后一刻才一次性出现。
+                        rows = publishWall(live.values.toList())
+                        status = "已出 ${wallSources.size} 个源 / " +
+                            "${rows.sumOf { it.items.size }} 部片，仍在加载…"
                     }
                 }
                     .onSuccess { built ->
                         val finalRows = built.rows.map { row -> row.copy(items = row.items.withProxy(imgProxy)) }
-                        val agg = Aggregator.aggregateRow(finalRows)
-                        val out = if (agg != null) listOf(agg) + finalRows else finalRows
-                        rows = out
+                        rows = publishWall(finalRows)
                         siteClasses = siteClasses + built.classes
-                        WallCache.save(context, out)
-                        status = "影视墙就绪：${finalRows.size} 行 / " +
-                            "${finalRows.sumOf { row -> row.items.size }} 张海报" +
-                            (agg?.let { " · 聚合 ${it.items.size} 片" } ?: "") + proxyNote()
+                        WallCache.save(context, wallSources)
+                        status = "影视墙就绪：${rows.sumOf { row -> row.items.size }} 部片" +
+                            "（${wallSources.size} 个源合并去重）" + proxyNote()
                     }
                     .onFailure { status = "影视墙生成失败：${it.message}" }
             } else if (spiderSites.isNotEmpty()) {
@@ -487,16 +497,14 @@ class AppState(private val context: Context) {
                 // 之前这里是一次性的 build()，界面上从头到尾只显示「正在后台刷新…」，
                 // 用户看到的等于卡死。现在每回来一行就替换同 key 的货架、并把状态改成进度文案。
                 val live = LinkedHashMap<String, WallRow>()
-                rows.forEach { row -> live[row.site.key] = row }
+                wallSources.forEach { row -> live[row.site.key] = row }
                 val refreshed = runCatching {
                     wallLoader.build(spiderSites) { row, classes ->
                         live[row.site.key] = row.copy(items = row.items.withProxy(imgProxy))
                         siteClasses = siteClasses + classes
-                        val list = live.values.filter { !it.aggregate }
-                        val agg = Aggregator.aggregateRow(list)
-                        rows = if (agg != null) listOf(agg) + list else list
-                        status = "后台刷新：已出 ${list.size} 行 / " +
-                            "${list.sumOf { it.items.size }} 张，仍在加载…"
+                        rows = publishWall(live.values.toList())
+                        status = "后台刷新：已出 ${wallSources.size} 个源 / " +
+                            "${rows.sumOf { it.items.size }} 部片，仍在加载…"
                     }
                 }.getOrNull()
                 if (refreshed != null) {
@@ -504,26 +512,19 @@ class AppState(private val context: Context) {
                     if (refreshed.rows.isNotEmpty()) {
                         // 只把「这次真出片」的货架算进来，避免把缓存里已经没货的旧行留下
                         val keepKeys = refreshed.rows.map { it.site.key }.toSet()
-                        val base = rows.filter { it.site.key !in keepKeys && !it.aggregate }
+                        val base = wallSources.filter { it.site.key !in keepKeys }
                         val finalRows = base + refreshed.rows.map { row ->
                             row.copy(items = row.items.withProxy(imgProxy))
                         }
-                        val agg = Aggregator.aggregateRow(finalRows)
-                        val out = if (agg != null) listOf(agg) + finalRows else finalRows
-                        rows = out
-                        WallCache.save(context, out)
-                        status = "影视墙已刷新：${finalRows.size} 行 / " +
-                            "${finalRows.sumOf { row -> row.items.size }} 张海报" +
-                            (agg?.let { " · 聚合 ${it.items.size} 片" } ?: "") + proxyNote()
+                        rows = publishWall(finalRows)
+                        WallCache.save(context, wallSources)
+                        status = "影视墙已刷新：${rows.sumOf { row -> row.items.size }} 部片" +
+                            "（${wallSources.size} 个源合并去重）" + proxyNote()
                     }
                 }
             } else if (rows.isNotEmpty()) {
-                // 增强墙已经在上面直接赋过值，这里只补聚合行与缓存
-                val agg = Aggregator.aggregateRow(rows)
-                if (agg != null) {
-                    rows = listOf(agg) + rows
-                    WallCache.save(context, rows)
-                }
+                // 增强墙已经在上面直接赋过值，这里只补缓存
+                if (wallSources.isNotEmpty()) WallCache.save(context, wallSources)
             }
             spiderStatus = SpiderRuntime.snapshot()
             // 排障材料一次备齐：用户只要把 spider-diag.txt 发出来，就能定位卡在下载/MD5/Init/调用哪一步，
@@ -534,6 +535,24 @@ class AppState(private val context: Context) {
                 spiderDiagPath = runCatching { SpiderRuntime.writeDiag(context) }.getOrDefault("")
             }
             loading = false
+        }
+    }
+
+    /**
+     * 首页只摆「聚合」这一行 —— 跟影视仓一样是「一部片一张卡」，
+     * 点卡片再进来源页看这部片在几个源、挑一个源进详情。
+     *
+     * 按源分行不再铺在墙上：同一部片在 6 个源里出现 6 次，那不是墙，是噪音。
+     * 只有一个源有货时无从合并，这时就照原样显示它的货架，至少不是空屏。
+     */
+    private fun publishWall(sources: List<WallRow>): List<WallRow> {
+        val rowsOnly = sources.filter { !it.aggregate }
+        wallSources = rowsOnly
+        val agg = Aggregator.aggregateRow(rowsOnly, limit = AGG_LIMIT) ?: return rowsOnly
+        // 一行里横着塞 200 张卡既滑不到头也看不出内容：按屏切成多行铺成网格，
+        // 纵向滚动就是「整面影视墙」，标题只挂在第一行。
+        return agg.items.chunked(WALL_ROW_SIZE).mapIndexed { index, items ->
+            agg.copy(title = if (index == 0) agg.title else "", items = items)
         }
     }
 

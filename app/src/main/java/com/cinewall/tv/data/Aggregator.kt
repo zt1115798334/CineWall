@@ -95,7 +95,7 @@ object Aggregator {
         }.sortedWith(compareByDescending<Vod> { it.sourceCount }.thenByDescending { it.score.toDoubleOrNull() ?: 0.0 })
 
         return WallRow(
-            title = "聚合 · ${items.size} 部片（跨站同名合并）",
+            title = "全部影片 · ${items.size} 部（${rows.size} 个源合并去重）",
             site = rows.first().site,
             items = items.take(limit),
             aggregate = true
