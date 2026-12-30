@@ -1,4 +1,4 @@
-# CineWall 模拟器自检脚本
+﻿# CineWall 模拟器自检脚本
 #
 # 用法（在仓库根目录）：
 #   powershell -File tools\emu-selfcheck.ps1

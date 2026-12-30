@@ -69,7 +69,7 @@
 
 ## 模拟器验证（没有真机时）
 
-SDK 侧的模拟器已经装好，AVD 名 `cinewall`（android-34 / google_apis / x86_64，`hw.ramSize=1024M`，无 SD 卡）：
+SDK 侧的模拟器已经装好，AVD 名 `cinewall`（android-34 / google_apis / x86_64，`hw.ramSize=2048M`，无 SD 卡）：
 
 ```powershell
 powershell -File tools\emu-selfcheck.ps1            # 起模拟器 → 装 APK → 截图 → 收 logcat
@@ -82,6 +82,10 @@ powershell -File tools\emu-selfcheck.ps1 -Apk dist\CineWall-0.8.1-debug.apk
 - **物理内存也要留得住 qemu**。实测宿主只剩几百 MB 时，模拟器能通过门槛启动，但开机途中 qemu 会 `ERROR: failed to allocate 67584 bytes` 直接崩掉。
 
 局限要认清：x86_64 镜像里没有 ARM 的 `wexguard_v*.so`，spider 那一段在模拟器上必然停在 ABI 不匹配（设置页显示 ✗）。模拟器能验证安装、启动、配置页、影视墙/分类/搜索的布局与交互、分辨率适配；**验证 spider 必须用 ARM 盒子或其他 ARM 设备**（`adb connect <ip>` 即可）。
+
+这条 ABI 边界已经实测到底了（0.8.2）：把饭太硬那份加固包拉下来拆开，`assets/` 里只有 `wexguard_v7.so`（ELF machine=40，armeabi-v7a）和 `wexguard_v8.so`（machine=183，arm64-v8a），没有任何 x86/x86_64 变体，所以 `DexNative` 的静态初始化在模拟器上必挂 `ExceptionInInitializerError` → `Init.init 跳过：InvocationTargetException`。包本身下载、校验 MD5、dex 加载、oat 生成都是通的，卡住的只有 native 解密那一层。
+
+顺带记一个 targetSdk 34 的坑：`DexClassLoader` 拒绝加载可写目录里的 dex（`SecurityException: Writable dex file ... is not allowed`）。`SpiderRuntime.ensureJar` 落盘后会立刻 `setReadOnly()`，换包时先摘只读位再覆盖；老缓存若还是可写，走缓存命中分支时也会顺手收紧。
 
 > 官方 `android-emulator-container-scripts`（Docker 容器化模拟器）在本项目环境下不可用：它要求 Linux + `/dev/kvm`，并明确不支持 Windows/macOS 的 Docker Desktop 做 KVM 加速。这里走 SDK 原生模拟器（WHPX 加速），功能等价、少一层容器。
 

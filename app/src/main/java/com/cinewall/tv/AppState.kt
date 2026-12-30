@@ -306,9 +306,9 @@ class AppState(private val context: Context) {
             }
 
             // 2) 没有增强服务或它挂了，退回各源并发取首页
+            val wallTargets = configured + spiderSites
             if (rows.isEmpty()) {
-                val targets = if (configured.isEmpty() && spiderSites.isEmpty()) merged
-                else configured + spiderSites
+                val targets = if (configured.isEmpty() && spiderSites.isEmpty()) merged else wallTargets
                 status = "已加载 ${targets.size} 个站点，正在生成影视墙…"
                 runCatching { wallLoader.build(targets) }
                     .onSuccess { built ->
@@ -318,6 +318,19 @@ class AppState(private val context: Context) {
                             "${built.rows.sumOf { row -> row.items.size }} 张海报" + proxyNote()
                     }
                     .onFailure { status = "影视墙生成失败：${it.message}" }
+            } else if (spiderSites.isNotEmpty()) {
+                // 增强墙成功时也不能把 spider 源晾着：这里单独给 spider 站点跑一遍，
+                // 跑出来的货架追加在增强墙下面。否则 type 3 站点永远不下载、不运行，
+                // 设置页那排状态会一直空白，用户在饭太硬里挑的站也用不上。
+                val spiderBuilt = runCatching { wallLoader.build(spiderSites) }.getOrNull()
+                if (spiderBuilt != null && spiderBuilt.rows.isNotEmpty()) {
+                    rows = rows + spiderBuilt.rows.map { row ->
+                        row.copy(items = row.items.withProxy(imgProxy))
+                    }
+                    siteClasses = siteClasses + spiderBuilt.classes
+                    status = status + " ＋spider 墙 ${spiderBuilt.rows.size} 行 / " +
+                        "${spiderBuilt.rows.sumOf { row -> row.items.size }} 张"
+                }
             }
             spiderStatus = SpiderRuntime.snapshot()
             loading = false

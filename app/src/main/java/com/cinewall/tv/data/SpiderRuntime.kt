@@ -91,7 +91,11 @@ object SpiderRuntime {
         val file = File(dir, name)
         if (file.isFile && file.length() > 0L &&
             (site.jarMd5.isBlank() || site.jarMd5.equals(file.md5(), ignoreCase = true))
-        ) return file
+        ) {
+            // 老缓存可能是可写的（升级前下的包），Android 14 会拒绝加载，顺手收紧权限。
+            if (file.canWrite()) runCatching { file.setReadOnly() }
+            return file
+        }
 
         val bytes = http.rawBytes(url, mapOf("User-Agent" to UA))
         if (bytes.size < 8192) throw IOException("spider 包只有 ${bytes.size} 字节，不像有效 jar")
@@ -99,7 +103,13 @@ object SpiderRuntime {
         if (site.jarMd5.isNotBlank() && !site.jarMd5.equals(actual, ignoreCase = true)) {
             throw IOException("spider 包 MD5 不符：期望 ${site.jarMd5}，实际 $actual")
         }
+        // Android 14（targetSdk 34）起 DexClassLoader 拒绝加载「可写目录里的 dex」，
+        // 会抛 SecurityException: Writable dex file ... is not allowed。
+        // 包落盘后立刻设成只读就通得过这条校验；换包时先把只读位摘掉再覆盖。
+        runCatching { file.setWritable(true) }
+        file.delete()
         file.writeBytes(bytes)
+        file.setReadOnly()
         return file
     }
 
