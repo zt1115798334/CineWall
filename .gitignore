@@ -19,3 +19,5 @@ replay_pid*.log
 
 spiderlab/
 
+
+tools/spiderlab-plain/out/
