@@ -10,7 +10,9 @@ import com.cinewall.tv.data.ConfigLoader
 import com.cinewall.tv.data.Episode
 import com.cinewall.tv.data.FavoriteEntry
 import com.cinewall.tv.data.HistoryEntry
+import com.cinewall.tv.data.ImgProxy
 import com.cinewall.tv.data.Library
+import com.cinewall.tv.data.LoadedConfig
 import com.cinewall.tv.data.PlayLine
 import com.cinewall.tv.data.SearchLoader
 import com.cinewall.tv.data.ServerWall
@@ -22,6 +24,7 @@ import com.cinewall.tv.data.Vod
 import com.cinewall.tv.data.VodClass
 import com.cinewall.tv.data.WallLoader
 import com.cinewall.tv.data.WallRow
+import com.cinewall.tv.data.withProxy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,6 +61,10 @@ class AppState(private val context: Context) {
         private set
 
     var sites by mutableStateOf<List<TvSite>>(emptyList())
+        private set
+
+    /** 海报代理：来自增强服务的 config，空表示直连源站。 */
+    var imgProxy by mutableStateOf(ImgProxy())
         private set
 
     var rows by mutableStateOf<List<WallRow>>(emptyList())
@@ -163,14 +170,17 @@ class AppState(private val context: Context) {
             status = "正在拉取资源接口…"
 
             val loaded = if (configUrl.isBlank()) {
-                emptyList()
+                LoadedConfig()
             } else {
                 runCatching { configLoader.load(configUrl) }
                     .onFailure { status = "接口加载失败：${it.message}" }
-                    .getOrDefault(emptyList())
+                    .getOrDefault(LoadedConfig())
             }
+            val configured = loaded.sites
+            // 只填了增强服务地址时，代理地址也能从它推出来，不用用户手填
+            imgProxy = loaded.imgProxy.takeIf { it.enabled } ?: proxyForServer()
 
-            val merged = loaded.toMutableList()
+            val merged = configured.toMutableList()
             val server = resolveServerSite()
             if (server != null && merged.none { it.api.trimEnd('/') == server.api.trimEnd('/') }) {
                 merged.add(server)
@@ -187,29 +197,43 @@ class AppState(private val context: Context) {
                 status = "正在读取增强影视墙…"
                 val enhanced = runCatching { serverWall.load(serverUrl, server) }.getOrNull()
                 if (enhanced != null) {
-                    rows = enhanced.rows
+                    rows = enhanced.rows.map { row -> row.copy(items = row.items.withProxy(imgProxy)) }
                     siteClasses = siteClasses + (server.key to enhanced.classes)
                     wallEnhanced = true
                     status = "增强影视墙：${enhanced.rows.size} 行 / " +
-                        "${enhanced.rows.sumOf { row -> row.items.size }} 张（含 TMDB 剧照）"
+                        "${enhanced.rows.sumOf { row -> row.items.size }} 张（含 TMDB 剧照）" +
+                        proxyNote()
                 }
             }
 
             // 2) 没有增强服务或它挂了，退回各源并发取首页
             if (rows.isEmpty()) {
-                val targets = if (loaded.isEmpty()) merged else loaded
+                val targets = if (configured.isEmpty()) merged else configured
                 status = "已加载 ${targets.size} 个站点，正在生成影视墙…"
                 runCatching { wallLoader.build(targets) }
                     .onSuccess { built ->
-                        rows = built.rows
+                        rows = built.rows.map { row -> row.copy(items = row.items.withProxy(imgProxy)) }
                         siteClasses = siteClasses + built.classes
                         status = "影视墙就绪：${built.rows.size} 行 / " +
-                            "${built.rows.sumOf { row -> row.items.size }} 张海报"
+                            "${built.rows.sumOf { row -> row.items.size }} 张海报" + proxyNote()
                     }
                     .onFailure { status = "影视墙生成失败：${it.message}" }
             }
             loading = false
         }
+    }
+
+    /** 状态栏的一句话提示：海报是走局域网缓存还是直连源站。 */
+    private fun proxyNote(): String = if (imgProxy.enabled) " · 海报走缓存代理" else ""
+
+    /**
+     * 没拿到 `imgProxy` 字段（配置里没有这个键）时，退一步按增强服务地址推一个：
+     * 同一个后端必然同时暴露 `/api/v1/img`。
+     */
+    private fun proxyForServer(): ImgProxy {
+        val base = serverUrl.trim().trimEnd('/')
+        if (base.isEmpty()) return ImgProxy()
+        return ImgProxy(template = "$base/api/v1/img?u=")
     }
 
     /** 增强服务本身也是一个标准 type 1 CMS，所以拼一个伪站点给详情/分类/搜引用。 */
@@ -227,7 +251,7 @@ class AppState(private val context: Context) {
         scope.launch {
             detailLoading = true
             runCatching { cms.detail(site, vod.id) }
-                .onSuccess { detail -> if (detail != null) current = detail }
+                .onSuccess { detail -> if (detail != null) current = detail.withProxy(imgProxy) }
             detailLoading = false
         }
     }
@@ -279,7 +303,7 @@ class AppState(private val context: Context) {
             }
             val before = if (reset) emptyList() else browseItems
             val merged = (before + page.list).distinctBy { "${it.id}|${it.name}" }
-            browseItems = merged
+            browseItems = merged.withProxy(imgProxy)
             browsePage = nextPage
             // 没有 total 字段的源靠“本页是否带来新条目”判断是否到底
             browseHasMore = merged.size > before.size && nextPage < 60
@@ -307,7 +331,7 @@ class AppState(private val context: Context) {
             val results = runCatching { searchLoader.search(targets, query) }
                 .onFailure { searchInfo = "搜索失败：${it.message}" }
                 .getOrDefault(emptyList())
-            searchResults = results
+            searchResults = results.map { it.copy(vod = it.vod.withProxy(imgProxy)) }
             searchInfo = if (results.isEmpty()) {
                 "没有找到「$query」"
             } else {

@@ -1,5 +1,7 @@
 package com.cinewall.tv.data
 
+import java.net.URLEncoder
+
 /** 一个采集站点：type 0 = XML CMS，type 1 = JSON CMS。 */
 data class TvSite(
     val key: String,
@@ -56,3 +58,45 @@ data class WallBuild(
 data class Episode(val name: String, val url: String)
 
 data class PlayLine(val name: String, val episodes: List<Episode>)
+
+/**
+ * 海报代理模板：增强服务（MediaFusion）的 `GET /api/v1/img?u=`。
+ *
+ * 为什么要它：CMS 源站的海报普遍是 1–2 MB 原图、加载慢，还带防盗链（无 Referer 直接 403）。
+ * 电视盒子既没有余量拉这么大图，也没有浏览器那套 Referer。服务端抓一次、压成 480px
+ * 存盘，之后每台设备都从局域网拿几十 KB，这才是墙能“一屏秒出”的前提。
+ *
+ * 模板来自 `GET /api/v1/tvbox/config` 的 `imgProxy` 字段，例如
+ * `http://192.168.1.11:18091/api/v1/img?w=480&u=`。为空表示没配增强服务，走直连。
+ */
+data class ImgProxy(val template: String = "", val width: Int = 480,
+                    val backdropWidth: Int = 780) {
+
+    val enabled: Boolean get() = template.startsWith("http", ignoreCase = true)
+
+    private val endpoint: String
+        get() = template.substringBefore('?')
+
+    private val endpointHost: String
+        get() = endpoint.substringAfter("://", "").substringBefore('/')
+
+    /**
+     * 把远程海报换成代理地址。三种情况保持原样：没配代理、非 http 地址、
+     * 以及本来就指向本服务（`/artwork/…` 已经本地化，再套一层纯属白跑一趟）。
+     */
+    fun of(url: String, targetWidth: Int = width): String {
+        if (!enabled || url.isBlank()) return url
+        if (!url.startsWith("http", ignoreCase = true)) return url
+        val urlHost = url.substringAfter("://", "").substringBefore('/')
+        if (urlHost == endpointHost && endpointHost.isNotEmpty()) return url
+        if (url.contains("/artwork/")) return url
+        return "$endpoint?w=$targetWidth&u=${URLEncoder.encode(url, "UTF-8")}"
+    }
+}
+
+fun Vod.withProxy(proxy: ImgProxy): Vod =
+    if (!proxy.enabled) this
+    else copy(pic = proxy.of(pic), backdrop = proxy.of(backdrop, proxy.backdropWidth))
+
+fun List<Vod>.withProxy(proxy: ImgProxy): List<Vod> =
+    if (!proxy.enabled) this else map { it.withProxy(proxy) }

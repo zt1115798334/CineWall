@@ -10,22 +10,43 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  *  2. 多仓：{"urls":[{"url":"https://.../xxx.json","name":"仓库名"}]}  → 需要二次拉取
  *  3. 两者混合：多仓里再套 sites
  * 只保留 type 0/1（HTTP CMS），type>=3 的 jar/JS 源本版本不支持，直接跳过。
+ *
+ * 顺带把顶层（或任一子仓里的）`imgProxy` 模板捞出来：MediaFusion 用它宣告海报代理，
+ * 普通 CMS 配置没有这个键，`ImgProxy()` 为空即保持直连。
  */
+data class LoadedConfig(
+    val sites: List<TvSite> = emptyList(),
+    val imgProxy: ImgProxy = ImgProxy()
+)
+
 class ConfigLoader(private val cms: CmsClient = CmsClient()) {
 
-    suspend fun load(url: String): List<TvSite> {
+    suspend fun load(url: String): LoadedConfig {
         val out = LinkedHashMap<String, TvSite>()
-        collect(url, out, 0)
-        return out.values.toList()
+        val proxies = mutableListOf<ImgProxy>()
+        collect(url, out, proxies, 0)
+        return LoadedConfig(out.values.toList(), proxies.firstOrNull { it.enabled } ?: ImgProxy())
     }
 
-    private suspend fun collect(url: String, out: MutableMap<String, TvSite>, depth: Int) {
+    private suspend fun collect(url: String, out: MutableMap<String, TvSite>,
+                                proxies: MutableList<ImgProxy>, depth: Int) {
         if (depth > 2) return
         val text = runCatching { cms.raw(url) }.getOrNull() ?: return
         val obj = runCatching { JsonParser.parseString(text) }.getOrNull()
             ?.takeIf { it.isJsonObject }?.asJsonObject ?: return
 
         parseSites(obj).forEach { out[it.key] = it }
+
+        val template = obj.str("imgProxy")
+        if (template.startsWith("http")) {
+            proxies.add(
+                ImgProxy(
+                    template = template,
+                    width = obj.intOr("imgProxyWidth", 480),
+                    backdropWidth = obj.intOr("imgProxyBackdropWidth", 780)
+                )
+            )
+        }
 
         obj.arr("urls").forEach { element ->
             val child = when {
@@ -35,7 +56,7 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             }
             if (child.isNotEmpty()) {
                 val absolute = if (child.startsWith("http")) child else resolve(url, child)
-                if (absolute != url) collect(absolute, out, depth + 1)
+                if (absolute != url) collect(absolute, out, proxies, depth + 1)
             }
         }
     }
