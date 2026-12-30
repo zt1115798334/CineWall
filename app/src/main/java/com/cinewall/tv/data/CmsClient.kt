@@ -99,6 +99,13 @@ class CmsClient {
         // vod_pic 全空 —— 影视墙会变成一排灰格子。detail 模式才带海报和线路。
         page(site, if (site.isSpider) emptyMap() else mapOf("ac" to "detail"))
 
+    /**
+     * 只取 spider 的首页推荐（`homeVideoContent`）。
+     * 影视墙只需要一行海报，走这条路比 `homeContent` 少一大截数据量，也不会把 99 个站的分类表全拉一遍。
+     */
+    suspend fun homeVideo(site: TvSite): CmsPage =
+        if (site.isSpider) parseJson(SpiderRuntime.homeVideo(site)) else CmsPage()
+
     suspend fun category(site: TvSite, typeId: String, page: Int): CmsPage =
         page(site, mapOf("ac" to "detail", "t" to typeId, "pg" to page.toString()))
 

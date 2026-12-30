@@ -10,9 +10,15 @@ android {
     defaultConfig {
         applicationId = "com.cinewall.tv"
         minSdk = 26
-        targetSdk = 34
-        versionCode = 17
-        versionName = "0.8.6"
+        // 必须是 28，不要改成 34：饭太硬这类接口的 99 个站点全在「加固包」里，
+        // 它们在运行时把 assets 内的 .so 落到 cache 目录再 System.load（如 cache/.wexlib*）。
+        // Android 10 起对 targetSdk>=29 的应用收紧 linker namespace，`dlopen` 只能加载
+        // /data/app 下的库，于是加固包必然抛
+        // `UnsatisfiedLinkError: dlopen failed: library ".../cache/.wexlibxxx" not found`
+        // （文件其实就在那儿，报 not found 是 linker 拒绝的说法）。降到 28 才允许从 data 目录加载。
+        targetSdk = 28
+        versionCode = 18
+        versionName = "0.8.7"
     }
 
     buildFeatures {

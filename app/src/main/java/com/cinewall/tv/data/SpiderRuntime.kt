@@ -43,6 +43,9 @@ object SpiderRuntime {
     /** 站点 key → 已下载到本地的包。 */
     private val jars = ConcurrentHashMap<String, File>()
 
+    /** 站点 key → 已初始化的 spider 实例（同 TVBox，一个站点只 init 一次）。 */
+    private val instances = ConcurrentHashMap<String, Spider>()
+
     /** `Init.init` 的失败原因（加固包 native 层跑不起来就卡在这），有值时能给站点一个明确的解释。 */
     @Volatile
     private var initFailure: String? = null
@@ -194,32 +197,48 @@ object SpiderRuntime {
         return file
     }
 
-    private fun loaderFor(jar: File): DexClassLoader =
-        loaders.getOrPut(jar.absolutePath) {
-            val cache = File(app.codeCacheDir, "spiders").apply { mkdirs() }
-            val loader = DexClassLoader(
-                jar.absolutePath,
-                cache.absolutePath,
-                jar.parentFile?.absolutePath,
-                SpiderRuntime::class.java.classLoader
-            )
-            // 部分合法包没有全局初始化入口；有就必须调用，加固包的 .so 是在这里落的盘。
-            runCatching {
-                val init = loader.loadClass("com.github.catvod.spider.Init")
-                init.getMethod("init", Context::class.java).invoke(null, app)
-            }.onFailure {
-                val why = unwrap(it)
-                Log.w(TAG, "Init.init 跳过：$why ｜ 链：${chain(it)}")
-                event("[init] Init.init 失败：${chain(it)}")
-                // 加固包在这里失败几乎等价于「这个包跑不动」：.so 架构不对 / 解包被拦
-                if (why.contains("UnsatisfiedLinkError") || why.contains("ExceptionInInitializerError")) {
-                    initFailure = why
-                }
+    /**
+     * 同一个包只建一个 loader、只跑一次 `Init.init`。
+     * 必须同步：spider 站是并发探测的，`getOrPut` 不是原子操作，
+     * 两个线程同时进来会各建一个 DexClassLoader 并各跑一次 Init —— 加固包在这种重复初始化下会直接把类搞坏。
+     */
+    private fun loaderFor(jar: File): DexClassLoader = synchronized(loaders) {
+        loaders[jar.absolutePath] ?: buildLoader(jar).also { loaders[jar.absolutePath] = it }
+    }
+
+    private fun buildLoader(jar: File): DexClassLoader {
+        val cache = File(app.codeCacheDir, "spiders").apply { mkdirs() }
+        val loader = DexClassLoader(
+            jar.absolutePath,
+            cache.absolutePath,
+            jar.parentFile?.absolutePath,
+            SpiderRuntime::class.java.classLoader
+        )
+        // 部分合法包没有全局初始化入口；有就必须调用，加固包的 .so 是在这里落的盘。
+        runCatching {
+            val init = loader.loadClass("com.github.catvod.spider.Init")
+            init.getMethod("init", Context::class.java).invoke(null, app)
+        }.onFailure {
+            val why = unwrap(it)
+            Log.w(TAG, "Init.init 跳过：$why ｜ 链：${chain(it)}")
+            event("[init] Init.init 失败：${chain(it)}")
+            // 加固包在这里失败几乎等价于「这个包跑不动」：.so 架构不对 / 解包被拦
+            if (why.contains("UnsatisfiedLinkError") || why.contains("ExceptionInInitializerError")) {
+                initFailure = why
             }
-            loader
         }
+        return loader
+    }
 
     private fun instance(site: TvSite, jar: File): Spider {
+        // 一个站点一个实例，反复建实例会让加固包里的 init 多跑几遍（每次都要重新解出 native 代码）
+        instances[site.key]?.let { return it }
+        val created = create(site, jar)
+        instances[site.key] = created
+        return created
+    }
+
+    private fun create(site: TvSite, jar: File): Spider {
         val loader = loaderFor(jar)
         val className = resolveClassName(site.spiderApi)
         val clz = try {
@@ -240,8 +259,13 @@ object SpiderRuntime {
             clz.getMethod("init", Context::class.java, String::class.java).invoke(spider, app, ext)
         }
         if (withExt.isFailure) {
+            // 第一次 init 的失败原因不能丢：第二次找不到方法只是「基类没有这个重载」，
+            // 真相（加固包 native 没起来 / ext 解析炸了）全在第一次的 chain 里。
+            val first = chain(withExt.exceptionOrNull()!!)
+            event("[${site.key}] init(Context,String) 失败：$first")
+            Log.w(TAG, "${site.key} init(Context,String) 失败：$first")
             runCatching { clz.getMethod("init", Context::class.java).invoke(spider, app) }
-                .onFailure { throw IOException("spider 初始化失败：${unwrap(it)}") }
+                .onFailure { throw IOException("spider 初始化失败：$first") }
         }
         return spider
     }
@@ -296,6 +320,24 @@ object SpiderRuntime {
             current = current.cause
         }
         return parts.joinToString(" <- ")
+    }
+
+    // ------------------------------------------------------------ 首页推荐
+
+    /**
+     * 只取「首页推荐视频」那一段（CatVod `homeVideoContent()`，返回 `{"list":[…]}`）。
+     *
+     * 为什么不直接用 `homeContent()`：后者返回的是**整站的分类表 + 首页列表**，一个站点动辄几十上百 KB，
+     * 影视墙只要一行十几张海报，拿全集是浪费带宽也浪费等待时间。饭太硬的 99 个站点若都走全集，
+     * 实测单站要 30s 以上（互相抢网络/CPU），墙直接超时成 0 行。
+     */
+    suspend fun homeVideo(site: TvSite): String = withContext(Dispatchers.IO) {
+        val jar = ensureJar(site)
+        jars[site.key] = jar
+        val spider = instance(site, jar)
+        val text = spider.homeVideoContent()
+        if (text.isBlank()) throw IOException("首页推荐为空")
+        text
     }
 
     // ------------------------------------------------------------ ext 兜底
