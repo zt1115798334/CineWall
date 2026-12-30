@@ -92,7 +92,7 @@ fun PosterCard(
 
 /** 通用胶囊按钮：站点切换、分类切换都用它。 */
 @Composable
-fun Pill(text: String, selected: Boolean = false, onClick: () -> Unit) {
+fun Pill(text: String, selected: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val background = when {
         selected -> Gold
@@ -101,7 +101,7 @@ fun Pill(text: String, selected: Boolean = false, onClick: () -> Unit) {
     }
     val foreground = if (selected) Color(0xFF17130E) else Color(0xFFDADAE2)
     Box(
-        Modifier
+        modifier
             .clip(RoundedCornerShape(8.dp))
             .background(background)
             .onFocusChanged { focused = it.isFocused }

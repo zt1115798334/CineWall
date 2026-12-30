@@ -14,23 +14,49 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinewall.tv.AppState
 import com.cinewall.tv.Screen
+import com.cinewall.tv.tag
 import com.cinewall.tv.data.Vod
 import com.cinewall.tv.data.WallRow
+import kotlinx.coroutines.delay
 
 @Composable
 fun WallScreen(state: AppState) {
+    val listState = rememberLazyListState()
+    // 每行第一张卡的 FocusRequester：从详情返回时把焦点还给「刚看的那一行」
+    val rowRequests = remember { mutableMapOf<String, FocusRequester>() }
+
+    LaunchedEffect(state.rows.size) {
+        if (state.rows.isEmpty()) return@LaunchedEffect
+        val target = state.takeFocus(Screen.Wall.tag)
+        val index = state.rows.indexOfFirst { it.title == target?.rowKey }
+            .takeIf { it >= 0 } ?: 0
+        // 「继续观看」占两个 item（标题 + 行），所以真实行号要加偏移
+        val offset = if (state.history.isNotEmpty()) 2 else 0
+        runCatching { listState.scrollToItem(offset + index) }
+        delay(80)
+        // 无论是否带着返回目标，都要把焦点落下来：电视上没有焦点环等于遥控器失灵
+        rowRequests[state.rows[index].title]?.let { runCatching { it.requestFocus() } }
+    }
+
     Column(Modifier.fillMaxSize().background(Bg)) {
         Header(state)
 
@@ -59,6 +85,7 @@ fun WallScreen(state: AppState) {
             EmptyWall(state)
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 40.dp)
             ) {
@@ -88,7 +115,11 @@ fun WallScreen(state: AppState) {
                     }
                 }
                 items(state.rows) { row ->
-                    WallRowBlock(row) { vod -> state.openDetail(vod, row.site) }
+                    val firstCard = remember(row.title) { FocusRequester() }
+                    SideEffect { rowRequests[row.title] = firstCard }
+                    WallRowBlock(row, firstCardFocus = firstCard) { vod ->
+                        state.openDetail(vod, row.site, rowKey = row.title, origin = Screen.Wall)
+                    }
                 }
             }
         }
@@ -149,7 +180,7 @@ private fun EmptyWall(state: AppState) {
 }
 
 @Composable
-private fun WallRowBlock(row: WallRow, onOpen: (Vod) -> Unit) {
+private fun WallRowBlock(row: WallRow, firstCardFocus: FocusRequester, onOpen: (Vod) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
         Row(
             modifier = Modifier.padding(start = 40.dp, bottom = 10.dp),
@@ -163,7 +194,12 @@ private fun WallRowBlock(row: WallRow, onOpen: (Vod) -> Unit) {
             contentPadding = PaddingValues(horizontal = 40.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            items(row.items) { vod -> PosterCard(vod) { onOpen(vod) } }
+            itemsIndexed(row.items) { index, vod ->
+                PosterCard(
+                    vod = vod,
+                    modifier = if (index == 0) Modifier.focusRequester(firstCardFocus) else Modifier
+                ) { onOpen(vod) }
+            }
         }
     }
 }

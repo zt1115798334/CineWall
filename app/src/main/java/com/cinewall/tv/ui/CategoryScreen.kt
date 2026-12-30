@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +40,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinewall.tv.AppState
 import com.cinewall.tv.Screen
+import com.cinewall.tv.tag
 import com.cinewall.tv.data.VodClass
+import kotlinx.coroutines.delay
 
 @Composable
 fun CategoryScreen(state: AppState) {
@@ -52,15 +55,21 @@ fun CategoryScreen(state: AppState) {
     }
     val classes = state.siteClasses[site.key].orEmpty()
     val gridState = rememberLazyGridState()
-    val firstCardFocus = remember { FocusRequester() }
-    var focusAsked by remember(site.key) { mutableStateOf(false) }
+    // 每张卡的 FocusRequester：从详情返回时把焦点还给「刚打开的那张」
+    val itemRequests = remember { mutableMapOf<String, FocusRequester>() }
 
-    // 第一页到位后把焦点落到第一张卡，否则遥控器没有焦点就没法滚动
     LaunchedEffect(state.browseItems.size, state.browseClass?.typeId) {
-        if (!focusAsked && state.browseItems.isNotEmpty()) {
-            focusAsked = true
-            runCatching { firstCardFocus.requestFocus() }
+        if (state.browseItems.isEmpty()) return@LaunchedEffect
+        val target = state.takeFocus(Screen.Category.tag)
+        val index = state.browseItems
+            .indexOfFirst { "${site.key}|${it.id}" == target?.itemKey }
+            .takeIf { it >= 0 } ?: 0
+        if (index > 0) {
+            runCatching { gridState.scrollToItem(index) }
+            delay(60)
         }
+        val key = "${site.key}|${state.browseItems[index].id}"
+        itemRequests[key]?.let { runCatching { it.requestFocus() } }
     }
 
     // 滚到接近底部时自动加载下一页
@@ -137,12 +146,21 @@ fun CategoryScreen(state: AppState) {
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                itemsIndexed(state.browseItems) { index, vod ->
+                itemsIndexed(state.browseItems) { _, vod ->
+                    val key = "${site.key}|${vod.id}"
+                    val requester = remember(key) { FocusRequester() }
+                    SideEffect { itemRequests[key] = requester }
                     PosterCard(
                         vod = vod,
-                        modifier = if (index == 0) Modifier.focusRequester(firstCardFocus) else Modifier,
+                        modifier = Modifier.focusRequester(requester),
                         width = 168.dp
-                    ) { state.openDetail(vod, site) }
+                    ) {
+                        state.openDetail(
+                            vod, site,
+                            rowKey = state.browseClass?.typeId.orEmpty(),
+                            origin = Screen.Category
+                        )
+                    }
                 }
             }
         }

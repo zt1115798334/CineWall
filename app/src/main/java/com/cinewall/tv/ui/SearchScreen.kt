@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
@@ -24,12 +25,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -40,11 +45,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinewall.tv.AppState
 import com.cinewall.tv.Screen
+import com.cinewall.tv.tag
+import kotlinx.coroutines.delay
 
 @Composable
 fun SearchScreen(state: AppState) {
     BackHandler { state.navigate(Screen.Wall) }
     var query by remember { mutableStateOf(state.searchQuery) }
+    val gridState = rememberLazyGridState()
+    val itemRequests = remember { mutableMapOf<String, FocusRequester>() }
+
+    // 从详情返回时，焦点落回刚打开的那张结果卡
+    LaunchedEffect(state.searchResults.size) {
+        if (state.searchResults.isEmpty()) return@LaunchedEffect
+        val target = state.takeFocus(Screen.Search.tag)
+        val index = state.searchResults
+            .indexOfFirst { "${it.site.key}|${it.vod.id}" == target?.itemKey }
+            .takeIf { it >= 0 } ?: 0
+        if (index > 0) {
+            runCatching { gridState.scrollToItem(index) }
+            delay(60)
+        }
+        val item = state.searchResults[index]
+        itemRequests["${item.site.key}|${item.vod.id}"]
+            ?.let { runCatching { it.requestFocus() } }
+    }
 
     Column(Modifier.fillMaxSize().background(Bg)) {
         Row(
@@ -113,6 +138,7 @@ fun SearchScreen(state: AppState) {
             }
         } else {
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Fixed(6),
                 contentPadding = PaddingValues(start = 40.dp, end = 40.dp, top = 12.dp, bottom = 40.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -120,8 +146,15 @@ fun SearchScreen(state: AppState) {
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(state.searchResults) { item ->
-                    PosterCard(vod = item.vod, width = 168.dp) {
-                        state.openDetail(item.vod, item.site)
+                    val key = "${item.site.key}|${item.vod.id}"
+                    val requester = remember(key) { FocusRequester() }
+                    SideEffect { itemRequests[key] = requester }
+                    PosterCard(
+                        vod = item.vod,
+                        modifier = Modifier.focusRequester(requester),
+                        width = 168.dp
+                    ) {
+                        state.openDetail(item.vod, item.site, rowKey = item.site.key, origin = Screen.Search)
                     }
                 }
             }

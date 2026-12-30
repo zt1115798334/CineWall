@@ -40,6 +40,23 @@ sealed interface Screen {
 }
 
 /**
+ * 从详情按返回时要还原的焦点位置。电视上没有鼠标，焦点丢了等于遥控器失灵，
+ * 所以离开列表页时记住「哪一行的哪一张卡」，回来时把它还回去。
+ */
+data class FocusTarget(val tag: String, val rowKey: String = "", val itemKey: String = "")
+
+/** 焦点登记的屏幕标签（sealed 子对象没有 `name`，这里显式给一个稳定字符串）。 */
+val Screen.tag: String
+    get() = when (this) {
+        Screen.Wall -> "Wall"
+        Screen.Config -> "Config"
+        Screen.Detail -> "Detail"
+        Screen.Category -> "Category"
+        Screen.Search -> "Search"
+        Screen.Library -> "Library"
+    }
+
+/**
  * 全部界面状态收在这里，没有导航库：电视端页面少，用状态切换比 NavHost 更省心。
  */
 class AppState(private val context: Context) {
@@ -84,6 +101,22 @@ class AppState(private val context: Context) {
     var status by mutableStateOf("尚未加载资源接口")
         private set
 
+    /** 列表页离场时登记的焦点位置，回来时由各自列表页消费。 */
+    var pendingFocus by mutableStateOf<FocusTarget?>(null)
+        private set
+
+    fun rememberFocus(tag: String, rowKey: String, itemKey: String) {
+        pendingFocus = FocusTarget(tag, rowKey, itemKey)
+    }
+
+    /** 只有目标页能取走它；取走即清空，避免下次误触发。 */
+    fun takeFocus(tag: String): FocusTarget? {
+        val target = pendingFocus ?: return null
+        if (target.tag != tag) return null
+        pendingFocus = null
+        return target
+    }
+
     // ---------------------------------------------------------------- 详情
 
     var current by mutableStateOf<Vod?>(null)
@@ -91,6 +124,14 @@ class AppState(private val context: Context) {
 
     var currentSite by mutableStateOf<TvSite?>(null)
         private set
+
+    /** 详情是从哪个列表进来的：返回时回到那个列表，而不是一律回影视墙。 */
+    var detailOrigin by mutableStateOf<Screen>(Screen.Wall)
+        private set
+
+    fun goBackFromDetail() {
+        screen = detailOrigin
+    }
 
     var detailLoading by mutableStateOf(false)
         private set
@@ -243,7 +284,9 @@ class AppState(private val context: Context) {
         return TvSite(key = "mediafusion", name = "MediaFusion 增强", api = "$base/api/v1/tvbox/vod", type = 1)
     }
 
-    fun openDetail(vod: Vod, site: TvSite) {
+    fun openDetail(vod: Vod, site: TvSite, rowKey: String = "", origin: Screen = screen) {
+        rememberFocus(origin.tag, rowKey, "${site.key}|${vod.id}")
+        detailOrigin = origin
         current = vod
         currentSite = site
         screen = Screen.Detail

@@ -1,7 +1,16 @@
 package com.cinewall.tv.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +19,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,6 +30,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,9 +40,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,6 +56,16 @@ import com.cinewall.tv.AppState
 import com.cinewall.tv.Screen
 import com.cinewall.tv.data.PlayParser
 
+/**
+ * 沉浸式详情页。
+ *
+ * 三层观感：**满屏背景（横版剧照优先）+ 纵向/横向双遮罩 + 前景信息卡**。
+ * 三条细节决定它像"影院页"而不是"资料页"：
+ *  1. 有剧照时用 TMDB 横版剧照，并加 14s 一次的极慢 Ken Burns 微推（1.00 → 1.06），静止画面也有呼吸感；
+ *  2. 没有剧照（未刮削条目 / 本地 CMS 模式）**不硬裁竖版海报铺 16:9**——那张图会被放大 4 倍再模糊，
+ *     糊成一团灰。改为：海报整体压成低透明氛围底（只轻模糊），本体以卡片形式立在右侧，左侧照常压暗放信息；
+ *  3. 进场分两段：背景 360ms 淡入，信息层延后 90ms 淡入并上浮 26dp，切换有"镜头推进"的层次。
+ */
 @Composable
 fun DetailScreen(state: AppState) {
     val vod = state.current
@@ -51,21 +75,101 @@ fun DetailScreen(state: AppState) {
         return
     }
 
-    BackHandler { state.navigate(Screen.Wall) }
+    BackHandler { state.goBackFromDetail() }
 
     val lines = remember(vod.id, vod.playFrom, vod.playUrl) { PlayParser.lines(vod, site.api) }
     var lineIndex by remember(vod.id) { mutableStateOf(0) }
     val isFavorite = state.isFavorite(vod, site)
     val resumeEntry = state.historyFor(vod, site)
+    val hasBackdrop = vod.backdrop.isNotBlank()
+
+    // 进场动画：背景先到位，信息层延后上浮
+    var entered by remember(vod.id) { mutableStateOf(false) }
+    LaunchedEffect(vod.id) { entered = true }
+    val bgAlpha by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(360, easing = LinearOutSlowInEasing),
+        label = "detailBg"
+    )
+    val contentAlpha by animateFloatAsState(
+        targetValue = if (entered) 1f else 0f,
+        animationSpec = tween(280, delayMillis = 90),
+        label = "detailContent"
+    )
+    val contentRise by animateFloatAsState(
+        targetValue = if (entered) 0f else 26f,
+        animationSpec = tween(320, delayMillis = 90, easing = LinearOutSlowInEasing),
+        label = "detailRise"
+    )
+
+    // Ken Burns：极慢的缩放往返，避免画面完全静止
+    val kenBurns = rememberInfiniteTransition(label = "kenBurns")
+    val zoom by kenBurns.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(14000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "zoom"
+    )
+
+    val selectedLine = lines.getOrNull(lineIndex) ?: lines.firstOrNull()
+    val useEpisodeFocus = selectedLine?.episodes?.isNotEmpty() == true
+    // 首焦：优先第一个选集（用户下一步就是选它），没有选集就落到第一个线路
+    val primaryFocus = remember(vod.id) { FocusRequester() }
+    LaunchedEffect(vod.id, lines.size, useEpisodeFocus) {
+        if (lines.isEmpty()) return@LaunchedEffect
+        runCatching { primaryFocus.requestFocus() }
+    }
 
     Box(Modifier.fillMaxSize().background(Bg)) {
-        // 沉浸式背景：优先 TMDB 横版剧照（增强服务提供），没有才退回竖版海报
-        AsyncImage(
-            model = vod.backdrop.ifBlank { vod.pic },
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize().blur(28.dp).alpha(0.5f)
-        )
+        // ---------------------------------------------------------------- 背景
+        if (hasBackdrop) {
+            AsyncImage(
+                model = vod.backdrop,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                    }
+                    .blur(24.dp)
+                    .alpha(0.55f * bgAlpha)
+            )
+        } else {
+            // 竖版海报：淡成一团没有意义，压成氛围底 + 右侧立一张清晰海报
+            AsyncImage(
+                model = vod.pic,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = zoom
+                        scaleY = zoom
+                    }
+                    .blur(10.dp)
+                    .alpha(0.32f * bgAlpha)
+            )
+            AsyncImage(
+                model = vod.pic,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 56.dp)
+                    .width(300.dp)
+                    .aspectRatio(2f / 3f)
+                    .graphicsLayer { alpha = 0.92f * bgAlpha }
+                    .clip(RoundedCornerShape(16.dp))
+                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
+            )
+        }
+
+        // ------------------------------------------------------------ 遮罩两层
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
@@ -76,12 +180,23 @@ fun DetailScreen(state: AppState) {
         Box(
             Modifier.fillMaxSize().background(
                 Brush.horizontalGradient(
-                    listOf(Color(0xB0000000), Color(0x66000000), Color(0x00000000))
+                    listOf(Color(0xC8000000), Color(0x66000000), Color(0x00000000))
                 )
             )
         )
 
-        Column(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 36.dp)) {
+        // ---------------------------------------------------------------- 信息
+        Column(
+            Modifier
+                .fillMaxHeight()
+                // 无剧照时右侧立着海报，信息区让出那一条，避免文字压图
+                .fillMaxWidth(if (hasBackdrop) 1f else 0.66f)
+                .padding(horizontal = 48.dp, vertical = 36.dp)
+                .graphicsLayer {
+                    alpha = contentAlpha
+                    translationY = contentRise
+                }
+        ) {
             Row(Modifier.fillMaxWidth()) {
                 AsyncImage(
                     model = vod.pic,
@@ -135,7 +250,11 @@ fun DetailScreen(state: AppState) {
 
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Pill(if (isFavorite) "★ 已收藏" else "☆ 收藏") { state.toggleFavorite(vod, site) }
+                        Pill(
+                            if (isFavorite) "★ 已收藏" else "☆ 收藏",
+                            modifier = if (lines.isEmpty()) Modifier.focusRequester(primaryFocus)
+                            else Modifier
+                        ) { state.toggleFavorite(vod, site) }
                         if (resumeEntry != null) {
                             Pill("▶ 继续 ${resumeEntry.progressText()}") { state.resume(resumeEntry) }
                         }
@@ -145,7 +264,6 @@ fun DetailScreen(state: AppState) {
 
             Spacer(Modifier.height(22.dp))
 
-            val selectedLine = lines.getOrNull(lineIndex) ?: lines.firstOrNull()
             if (selectedLine == null) {
                 Text(
                     text = if (state.detailLoading) "正在拉取播放地址…" else "该条目没有可用播放线路",
@@ -155,7 +273,13 @@ fun DetailScreen(state: AppState) {
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     lines.forEachIndexed { index, line ->
-                        LineChip(line.name, index == lineIndex) { lineIndex = index }
+                        LineChip(
+                            text = line.name,
+                            selected = index == lineIndex,
+                            modifier = if (index == 0 && !useEpisodeFocus) {
+                                Modifier.focusRequester(primaryFocus)
+                            } else Modifier
+                        ) { lineIndex = index }
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -164,7 +288,12 @@ fun DetailScreen(state: AppState) {
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     itemsIndexed(selectedLine.episodes) { index, episode ->
-                        EpisodeChip(episode.name) {
+                        EpisodeChip(
+                            text = episode.name,
+                            modifier = if (index == 0 && useEpisodeFocus) {
+                                Modifier.focusRequester(primaryFocus)
+                            } else Modifier
+                        ) {
                             state.play(vod, site, selectedLine, lines.indexOf(selectedLine), episode, index)
                         }
                     }
@@ -175,7 +304,12 @@ fun DetailScreen(state: AppState) {
 }
 
 @Composable
-private fun LineChip(text: String, selected: Boolean, onClick: () -> Unit) {
+private fun LineChip(
+    text: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
     var focused by remember { mutableStateOf(false) }
     val background = when {
         selected -> Gold
@@ -184,7 +318,7 @@ private fun LineChip(text: String, selected: Boolean, onClick: () -> Unit) {
     }
     val foreground = if (selected) Color(0xFF17130E) else Color(0xFFE0E0E8)
     Box(
-        Modifier
+        modifier
             .clip(RoundedCornerShape(8.dp))
             .background(background)
             .onFocusChanged { focused = it.isFocused }
@@ -196,10 +330,10 @@ private fun LineChip(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun EpisodeChip(text: String, onClick: () -> Unit) {
+private fun EpisodeChip(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Box(
-        Modifier
+        modifier
             .clip(RoundedCornerShape(8.dp))
             .background(if (focused) Color(0xFF2C2C34) else Color(0xFF1B1B21))
             .onFocusChanged { focused = it.isFocused }
