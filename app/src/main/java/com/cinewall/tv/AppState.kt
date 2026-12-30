@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.cinewall.tv.data.Aggregator
 import com.cinewall.tv.data.CmsClient
 import com.cinewall.tv.data.ConfigCandidate
 import com.cinewall.tv.data.ConfigLoader
@@ -43,6 +44,12 @@ sealed interface Screen {
     data object Category : Screen
     data object Search : Screen
     data object Library : Screen
+
+    /**
+     * 聚合来源页：影、视仓那条主线的第二级 ——「点影片 → 看这部片在各源 → 选一个源 → 详情」。
+     * 影视墙/分类/搜索点进来的都是它；收藏与历史因为有确定线路，仍然直奔详情。
+     */
+    data object Sources : Screen
 }
 
 /**
@@ -57,6 +64,7 @@ val Screen.tag: String
         Screen.Wall -> "Wall"
         Screen.Config -> "Config"
         Screen.Detail -> "Detail"
+        Screen.Sources -> "Sources"
         Screen.Category -> "Category"
         Screen.Search -> "Search"
         Screen.Library -> "Library"
@@ -176,6 +184,88 @@ class AppState(private val context: Context) {
 
     var detailLoading by mutableStateOf(false)
         private set
+
+    // ------------------------------------------------------ 聚合来源（影视仓流程）
+
+    /** 当前正在「找源」的影片：海报、片名、简介都取自它。 */
+    var aggVod by mutableStateOf<Vod?>(null)
+        private set
+
+    /** 这部片在各站点找到的源，第一条永远是用户点进来的那个站。 */
+    var aggSources by mutableStateOf<List<SourcedVod>>(emptyList())
+        private set
+
+    var aggSearching by mutableStateOf(false)
+        private set
+
+    var aggNote by mutableStateOf("")
+        private set
+
+    private var aggOrigin: Screen = Screen.Wall
+
+    /**
+     * 点影片 → 聚合来源页。
+     *
+     * 先把「点进来的那个站」直接列上（0 延迟），再并发去所有站点搜同名影片补进来：
+     * 这样用户不会盯着空列表等，而网络慢的源是「陆续长出来」的。
+     */
+    fun openSources(vod: Vod, site: TvSite, rowKey: String = "", origin: Screen = screen) {
+        rememberFocus(origin.tag, rowKey, "${site.key}|${vod.id}")
+        aggOrigin = origin
+        aggVod = vod
+        aggSources = listOf(SourcedVod(vod, site))
+        aggSearching = true
+        aggNote = "正在全部站点里找这部片…"
+        screen = Screen.Sources
+
+        val targets = sites.filter { it.searchable && it.key != site.key }
+        if (targets.isEmpty()) {
+            aggSearching = false
+            aggNote = "只有「${site.name}」这一个可用站点"
+            return
+        }
+        scope.launch {
+            // 单站 12s：饭太硬里 60 秒级的 spider 站不该把整页拖住，慢的源漏了也只是少一个候选
+            val hits = runCatching {
+                searchLoader.search(targets, vod.name, limitPerSite = 12, timeoutMs = 12_000)
+            }.getOrDefault(emptyList())
+            val same = hits.filter { Aggregator.sameFilm(vod.name, it.vod.name) }
+            aggSources = (listOf(SourcedVod(vod, site)) + same)
+                .distinctBy { it.site.key }
+                .map { item -> item.copy(vod = item.vod.withProxy(imgProxy)) }
+            aggSearching = false
+            aggNote = when (aggSources.size) {
+                1 -> "只在「${site.name}」找到这部片"
+                else -> "在 ${aggSources.size} 个站点找到这部片"
+            }
+        }
+    }
+
+    /** 从来源页选一个源 → 进详情。没线路的条目必须补一次 detail，否则详情页是空的。 */
+    fun chooseSource(item: SourcedVod) {
+        detailOrigin = Screen.Sources
+        current = item.vod
+        currentSite = item.site
+        screen = Screen.Detail
+        if (item.vod.playUrl.isNotBlank()) {
+            detailLoading = false
+            return
+        }
+        scope.launch {
+            detailLoading = true
+            runCatching { cms.detail(item.site, item.vod.id) }
+                .onSuccess { detail -> if (detail != null) current = detail.withProxy(imgProxy) }
+            detailLoading = false
+        }
+    }
+
+    /** 来源页返回：回到进来的列表（墙 / 分类 / 搜索）。 */
+    fun goBackFromSources() {
+        screen = aggOrigin
+    }
+
+    /** 详情页返回时若是从来源页进来的，把来源页还回去（列表仍在，不必重搜）。 */
+    fun sourcesAvailable(): Boolean = aggVod != null
 
     // ------------------------------------------------------------ 分类浏览
 

@@ -13,6 +13,7 @@ import com.cinewall.tv.ui.ConfigScreen
 import com.cinewall.tv.ui.DetailScreen
 import com.cinewall.tv.ui.LibraryScreen
 import com.cinewall.tv.ui.SearchScreen
+import com.cinewall.tv.ui.SourcesScreen
 import com.cinewall.tv.ui.WallScreen
 
 class MainActivity : ComponentActivity() {
@@ -38,6 +39,7 @@ class MainActivity : ComponentActivity() {
                     Screen.Wall -> WallScreen(state)
                     Screen.Config -> ConfigScreen(state)
                     Screen.Detail -> DetailScreen(state)
+                    Screen.Sources -> SourcesScreen(state)
                     Screen.Category -> CategoryScreen(state)
                     Screen.Search -> SearchScreen(state)
                     Screen.Library -> LibraryScreen(state)

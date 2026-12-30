@@ -1,0 +1,67 @@
+package com.cinewall.tv.data
+
+/**
+ * 「同一部片」的判定。
+ *
+ * 聚合之所以难，是因为同一部片在 8 个源里有 8 种写法：
+ * `沙丘3`、`沙丘 3`、`沙丘3（杜比视界）`、`沙丘3[国语]`、`沙丘3 2026`、`沙丘3 2160P`……
+ * 只按字符串相等去比，聚合出来的源永远是 1 个。这里做两层：
+ *  1. `nameKey` 去掉所有装饰（括号注释、季集、画质、空白、标点），得到干净的片名；
+ *  2. `sameFilm` 允许「干净片名相等」或「一个是另一个的前缀且长度差很小」，
+ *     这样 `流浪地球` 与 `流浪地球2` 不会被误并（差 1 个字但语义不同 → 数字结尾单独处理）。
+ */
+object Aggregator {
+
+    private val NOISE = listOf(
+        // 括号注释：全角/半角/方头/书名号都算
+        Regex("[（(\\[【<《][^）)\\]】>》]*[）)\\]】>》]"),
+        // 季集 / 更新 / 清晰度 / 语言这类尾巴
+        Regex("(第[0-9一二三四五六七八九十百]+[季集话話部]|全[0-9一二三四五六七八九十百]+[集话話]|" +
+            "更新至?[0-9一二三四五六七八九十百]+[集话話]?|" +
+            "[0-9]{3,4}[pP]|4[kK]|8[kK]|2160|1080|720|蓝光|超清|高清|杜比视界|杜比|HDR|" +
+            "国语|粤语|英语|中字|双语|原声|完整版|未删减|加长版|修复版|导演剪辑版|" +
+            "TC|HD|BD|HDTV|WEB[- ]?DL|REMUX)")
+    )
+
+    private val PUNCT = Regex("[\\s·:：~!！?？,，.。'\"“”‘’_\\-—+/\\\\|@#&*]")
+
+    /** 干净片名：小写、去装噪音、去标点、去空白。 */
+    fun nameKey(raw: String): String {
+        var s = raw.lowercase()
+        // 注释可能嵌套，去两遍
+        repeat(2) { s = NOISE.fold(s) { acc, re -> re.replace(acc, "") } }
+        return PUNCT.replace(s, "")
+    }
+
+    /**
+     * 两个标题是不是同一部片。
+     * 规则：干净片名完全相等 → 是；一方是另一方的前缀且剩余部分不含数字 → 是（`沙丘3 杜比` 已被噪音去掉）。
+     * 含数字的尾巴不当同义（防 `流浪地球` 吃掉 `流浪地球2`）。
+     */
+    fun sameFilm(a: String, b: String): Boolean {
+        val ka = nameKey(a)
+        val kb = nameKey(b)
+        if (ka.isEmpty() || kb.isEmpty()) return false
+        if (ka == kb) return true
+        val (short, long) = if (ka.length <= kb.length) ka to kb else kb to ka
+        if (!long.startsWith(short)) return false
+        val tail = long.substring(short.length)
+        return tail.none { it.isDigit() || it in "零一二三四五六七八九十" }
+    }
+
+    /**
+     * 把多源结果按「同一部片」聚成一个分组，组内按站点去重。
+     * 顺序保持第一次出现的顺序，避免聚合后卡片乱跳。
+     */
+    fun group(items: List<SourcedVod>): List<List<SourcedVod>> {
+        val groups = ArrayList<MutableList<SourcedVod>>()
+        items.forEach { item ->
+            val hit = groups.firstOrNull { group ->
+                group.isNotEmpty() && sameFilm(group.first().vod.name, item.vod.name)
+            }
+            if (hit == null) groups.add(mutableListOf(item))
+            else if (hit.none { it.site.key == item.site.key }) hit.add(item)
+        }
+        return groups.map { it.toList() }
+    }
+}

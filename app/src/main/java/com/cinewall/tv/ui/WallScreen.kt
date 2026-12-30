@@ -119,7 +119,8 @@ fun WallScreen(state: AppState) {
                     val firstCard = remember(row.title) { FocusRequester() }
                     SideEffect { rowRequests[row.title] = firstCard }
                     WallRowBlock(row, firstCardFocus = firstCard) { vod ->
-                        state.openDetail(vod, row.site, rowKey = row.title, origin = Screen.Wall)
+                        // 影视仓的动线：点片先进「这部片在哪些源」，选源后才进详情看剧集
+                        state.openSources(vod, row.site, rowKey = row.title, origin = Screen.Wall)
                     }
                 }
             }

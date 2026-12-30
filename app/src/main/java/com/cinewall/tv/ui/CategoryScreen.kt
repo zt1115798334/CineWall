@@ -157,7 +157,7 @@ fun CategoryScreen(state: AppState) {
                         modifier = Modifier.focusRequester(requester),
                         width = null
                     ) {
-                        state.openDetail(
+                        state.openSources(
                             vod, site,
                             rowKey = state.browseClass?.typeId.orEmpty(),
                             origin = Screen.Category

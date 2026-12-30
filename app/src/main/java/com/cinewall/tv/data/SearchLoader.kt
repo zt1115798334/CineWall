@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 跨站点搜索：并发请求所有 searchable 站点，再按标题归一化去重。
@@ -11,14 +12,29 @@ import kotlinx.coroutines.coroutineScope
  */
 class SearchLoader(private val cms: CmsClient = CmsClient()) {
 
-    suspend fun search(sites: List<TvSite>, keyword: String, limitPerSite: Int = 20): List<SourcedVod> =
+    /**
+     * @param timeoutMs 单站超时（毫秒），0 表示不限。聚合页要「先出结果、慢站后补」，
+     *                  不能因为一个 60 秒的 spider 站把整页卡住。
+     */
+    suspend fun search(
+        sites: List<TvSite>,
+        keyword: String,
+        limitPerSite: Int = 20,
+        timeoutMs: Long = 0L
+    ): List<SourcedVod> =
         coroutineScope {
             sites
                 .filter { it.searchable }
                 .map { site ->
                     async(Dispatchers.IO) {
-                        runCatching { cms.search(site, keyword, 1) }.getOrNull()
-                            ?.list
+                        val page = if (timeoutMs > 0L) {
+                            withTimeoutOrNull(timeoutMs) {
+                                runCatching { cms.search(site, keyword, 1) }.getOrNull()
+                            }
+                        } else {
+                            runCatching { cms.search(site, keyword, 1) }.getOrNull()
+                        }
+                        page?.list
                             ?.take(limitPerSite)
                             ?.map { SourcedVod(it, site) }
                             .orEmpty()

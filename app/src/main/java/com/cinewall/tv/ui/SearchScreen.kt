@@ -154,7 +154,7 @@ fun SearchScreen(state: AppState) {
                         modifier = Modifier.focusRequester(requester),
                         width = null
                     ) {
-                        state.openDetail(item.vod, item.site, rowKey = item.site.key, origin = Screen.Search)
+                        state.openSources(item.vod, item.site, rowKey = item.site.key, origin = Screen.Search)
                     }
                 }
             }
