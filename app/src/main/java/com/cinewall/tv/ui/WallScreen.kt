@@ -63,7 +63,7 @@ fun WallScreen(state: AppState) {
 
         if (state.sites.isNotEmpty()) {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 40.dp),
+                contentPadding = PaddingValues(horizontal = Ui.pagePad),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -88,28 +88,28 @@ fun WallScreen(state: AppState) {
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 40.dp)
+                contentPadding = PaddingValues(bottom = Ui.pagePad)
             ) {
                 if (state.history.isNotEmpty()) {
                     item {
                         Row(
-                            modifier = Modifier.padding(start = 40.dp, top = 6.dp, bottom = 10.dp),
+                            modifier = Modifier.padding(start = Ui.pagePad, top = 6.dp, bottom = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("继续观看", color = Gold, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            Text("继续观看", color = Gold, fontSize = if (Ui.compact) 15.sp else 18.sp, fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.width(10.dp))
                             Text("${state.history.size} 条", color = TextDim, fontSize = 12.sp)
                         }
                     }
                     item {
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 40.dp),
+                            contentPadding = PaddingValues(horizontal = Ui.pagePad),
                             horizontalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             items(state.history) { entry ->
                                 PosterCard(
                                     vod = entry.toVod().copy(remarks = entry.progressText()),
-                                    width = 158.dp
+                                    width = Ui.rowCard
                                 ) { state.resume(entry) }
                             }
                         }
@@ -130,10 +130,10 @@ fun WallScreen(state: AppState) {
 @Composable
 private fun Header(state: AppState) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 18.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Ui.pagePad, vertical = Ui.headerPadY),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("CineWall", color = Gold, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text("CineWall", color = Gold, fontSize = Ui.headerSp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.width(12.dp))
         Text("影壁", color = TextDim, fontSize = 15.sp)
         if (state.wallEnhanced) {
@@ -165,7 +165,7 @@ private fun Header(state: AppState) {
 
 @Composable
 private fun EmptyWall(state: AppState) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 24.dp)) {
+    Column(Modifier.fillMaxSize().padding(horizontal = Ui.pagePad, vertical = if (Ui.compact) 14.dp else 24.dp)) {
         Text("影视墙还没有内容", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(10.dp))
         Text(
@@ -185,15 +185,15 @@ private fun EmptyWall(state: AppState) {
 private fun WallRowBlock(row: WallRow, firstCardFocus: FocusRequester, onOpen: (Vod) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
         Row(
-            modifier = Modifier.padding(start = 40.dp, bottom = 10.dp),
+            modifier = Modifier.padding(start = Ui.pagePad, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(row.title, color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text(row.title, color = TextMain, fontSize = if (Ui.compact) 15.sp else 18.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.width(10.dp))
             Text("${row.items.size} 部", color = TextDim, fontSize = 12.sp)
         }
         LazyRow(
-            contentPadding = PaddingValues(horizontal = 40.dp),
+            contentPadding = PaddingValues(horizontal = Ui.pagePad),
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             itemsIndexed(row.items) { index, vod ->

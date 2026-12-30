@@ -2,6 +2,8 @@ package com.cinewall.tv.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
@@ -23,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,8 +42,15 @@ fun ConfigScreen(state: AppState) {
     var configUrl by remember { mutableStateOf(state.configUrl) }
     var serverUrl by remember { mutableStateOf(state.serverUrl) }
 
-    Column(Modifier.fillMaxSize().background(Bg).padding(horizontal = 48.dp, vertical = 36.dp)) {
-        Text("资源接口", color = Gold, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Bg)
+            // 手机横屏只有 360dp 高，这一页内容又多，必须能滚，否则调试面板会被裁掉
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = Ui.pagePad, vertical = Ui.pagePadY)
+    ) {
+        Text("资源接口", color = Gold, fontSize = Ui.headerSp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text(
             "支持 TVBox type 0（XML CMS）与 type 1（JSON CMS）；多仓配置（urls 数组）会自动展开。" +
@@ -105,6 +116,8 @@ fun ConfigScreen(state: AppState) {
         Spacer(Modifier.height(18.dp))
         Text(state.status, color = TextDim, fontSize = 13.sp)
 
+        DisplayPanel(state)
+
         if (state.sites.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))
             Text("已识别站点（${state.sites.size}）", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -118,6 +131,35 @@ fun ConfigScreen(state: AppState) {
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+    }
+}
+
+/** 调试面板：电视上看不到 adb 的时候，把这一屏发过来就能定位密度/分辨率问题。 */
+@Composable
+private fun DisplayPanel(state: AppState) {
+    val m = Ui.metrics
+    Spacer(Modifier.height(18.dp))
+    Text("显示环境（调试）", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    Spacer(Modifier.height(6.dp))
+    Text(
+        "像素 ${m.pxWidth}×${m.pxHeight}　系统 dp ${m.rawWidthDp}×${m.rawHeightDp}",
+        color = Color(0xFFC2C2CC), fontSize = 12.sp
+    )
+    Text(
+        "密度 ${m.density}　字体缩放 ${m.fontScale}　密度归一 ${"%.2f".format(m.densityFactor)}×",
+        color = Color(0xFFC2C2CC), fontSize = 12.sp
+    )
+    Text(
+        "可用 dp ${m.widthDp}×${m.heightDp}　档位：${m.tier}",
+        color = Gold, fontSize = 12.sp
+    )
+    Spacer(Modifier.height(6.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("强制紧凑布局", color = TextDim, fontSize = 13.sp)
+        Spacer(Modifier.width(10.dp))
+        TextButton(onClick = { state.toggleForceCompact() }) {
+            Text(if (state.forceCompact) "已开启 · 点此关闭" else "已关闭 · 点此开启", color = Gold, fontSize = 13.sp)
         }
     }
 }

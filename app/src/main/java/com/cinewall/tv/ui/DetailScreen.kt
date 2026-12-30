@@ -12,6 +12,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -160,8 +162,8 @@ fun DetailScreen(state: AppState) {
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 56.dp)
-                    .width(300.dp)
+                    .padding(end = if (Ui.compact) 18.dp else 56.dp)
+                    .width(Ui.rightPoster)
                     .aspectRatio(2f / 3f)
                     .graphicsLayer { alpha = 0.92f * bgAlpha }
                     .clip(RoundedCornerShape(16.dp))
@@ -189,11 +191,13 @@ fun DetailScreen(state: AppState) {
         Column(
             Modifier
                 .fillMaxHeight()
+                // 手机横屏只有 360dp 高，简介 + 收藏 + 线路 + 选集必然超出一屏，必须可滚（电视上一屏放得下，滚也不影响）
+                .verticalScroll(rememberScrollState())
                 // 用绝对边距而不是百分比：无剧照时右侧立着 300dp 海报（右缘 56dp），
                 // 信息区让出 360dp 就永远不压图，且与屏幕宽窄无关。
                 .padding(
-                    start = 48.dp, top = 36.dp, bottom = 36.dp,
-                    end = if (hasBackdrop) 48.dp else 360.dp
+                    start = Ui.detailPadX, top = Ui.detailPadY, bottom = Ui.detailPadY,
+                    end = if (hasBackdrop) Ui.detailPadX else Ui.rightReserve
                 )
                 .graphicsLayer {
                     alpha = contentAlpha
@@ -206,17 +210,17 @@ fun DetailScreen(state: AppState) {
                     contentDescription = vod.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .width(196.dp)
+                        .width(Ui.detailPoster)
                         .aspectRatio(2f / 3f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(CardBg)
                 )
-                Spacer(Modifier.width(28.dp))
+                Spacer(Modifier.width(if (Ui.compact) 14.dp else 28.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = vod.name,
                         color = TextMain,
-                        fontSize = 30.sp,
+                        fontSize = Ui.detailTitle,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis

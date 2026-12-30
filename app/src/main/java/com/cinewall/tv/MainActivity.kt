@@ -33,7 +33,7 @@ class MainActivity : ComponentActivity() {
         state.boot()
 
         setContent {
-            CineWallTheme {
+            CineWallTheme(forceCompact = state.forceCompact) {
                 when (state.screen) {
                     Screen.Wall -> WallScreen(state)
                     Screen.Config -> ConfigScreen(state)

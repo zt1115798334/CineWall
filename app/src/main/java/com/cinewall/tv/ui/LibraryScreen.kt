@@ -32,10 +32,10 @@ fun LibraryScreen(state: AppState) {
 
     Column(Modifier.fillMaxSize().background(Bg)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 16.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Ui.pagePad, vertical = Ui.headerPadY),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("收藏 · 观看记录", color = Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("收藏 · 观看记录", color = Gold, fontSize = Ui.headerSp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(16.dp))
             Text(
                 text = "历史 ${state.history.size} 条 / 收藏 ${state.favorites.size} 部",
@@ -49,7 +49,7 @@ fun LibraryScreen(state: AppState) {
         }
 
         if (state.history.isEmpty() && state.favorites.isEmpty()) {
-            Column(Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 24.dp)) {
+            Column(Modifier.fillMaxSize().padding(horizontal = Ui.pagePad, vertical = if (Ui.compact) 14.dp else 24.dp)) {
                 Text("还没有记录", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -61,20 +61,20 @@ fun LibraryScreen(state: AppState) {
             return@Column
         }
 
-        LazyColumn(contentPadding = PaddingValues(bottom = 40.dp)) {
+        LazyColumn(contentPadding = PaddingValues(bottom = Ui.pagePad)) {
             if (state.history.isNotEmpty()) {
                 item {
                     SectionHeader("继续观看", "${state.history.size} 条") { state.clearHistory() }
                 }
                 item {
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 40.dp),
+                        contentPadding = PaddingValues(horizontal = Ui.pagePad),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         items(state.history) { entry ->
                             PosterCard(
                                 vod = entry.toVod().copy(remarks = entry.progressText()),
-                                width = 168.dp
+                                width = Ui.rowCard
                             ) { state.resume(entry) }
                         }
                     }
@@ -87,11 +87,11 @@ fun LibraryScreen(state: AppState) {
                 }
                 item {
                     LazyRow(
-                        contentPadding = PaddingValues(horizontal = 40.dp),
+                        contentPadding = PaddingValues(horizontal = Ui.pagePad),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         items(state.favorites) { favorite ->
-                            PosterCard(vod = favorite.toVod(), width = 168.dp) {
+                            PosterCard(vod = favorite.toVod(), width = Ui.rowCard) {
                                 state.openDetail(favorite.toVod(), favorite.site.toSite())
                             }
                         }
@@ -105,7 +105,7 @@ fun LibraryScreen(state: AppState) {
 @Composable
 private fun SectionHeader(title: String, count: String, action: (() -> Unit)? = null) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 40.dp, end = 40.dp, top = 8.dp, bottom = 12.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = Ui.pagePad, end = Ui.pagePad, top = 8.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(title, color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)

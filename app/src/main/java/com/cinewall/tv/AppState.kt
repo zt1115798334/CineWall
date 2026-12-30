@@ -77,6 +77,15 @@ class AppState(private val context: Context) {
     var serverUrl by mutableStateOf(Store.serverUrl(context))
         private set
 
+    /** 调试开关：强制紧凑布局（用于在电视上预演手机横屏那一档）。 */
+    var forceCompact by mutableStateOf(Store.forceCompact(context))
+        private set
+
+    fun toggleForceCompact() {
+        forceCompact = !forceCompact
+        Store.saveForceCompact(context, forceCompact)
+    }
+
     var sites by mutableStateOf<List<TvSite>>(emptyList())
         private set
 

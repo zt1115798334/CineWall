@@ -85,10 +85,10 @@ fun CategoryScreen(state: AppState) {
 
     Column(Modifier.fillMaxSize().background(Bg)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 16.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Ui.pagePad, vertical = Ui.headerPadY),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(site.name, color = Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(site.name, color = Gold, fontSize = Ui.headerSp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(12.dp))
             Text(
                 text = state.browseClass?.typeName.orEmpty(),
@@ -119,7 +119,7 @@ fun CategoryScreen(state: AppState) {
 
         if (classes.isNotEmpty()) {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 40.dp),
+                contentPadding = PaddingValues(horizontal = Ui.pagePad),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(classes) { cls ->
@@ -142,8 +142,8 @@ fun CategoryScreen(state: AppState) {
                 state = gridState,
                 // Adaptive 而非 Fixed(6)：960dp 上仍是 6 列，窄屏自动降列、超宽屏自动增列，
                 // 不会出现「6 列挤成 35dp 一条」或「6 列各留 130dp 空白」。
-                columns = GridCells.Adaptive(minSize = 150.dp),
-                contentPadding = PaddingValues(start = 40.dp, end = 40.dp, top = 10.dp, bottom = 40.dp),
+                columns = GridCells.Adaptive(minSize = Ui.gridMin),
+                contentPadding = PaddingValues(start = Ui.pagePad, end = Ui.pagePad, top = 10.dp, bottom = Ui.pagePad),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.fillMaxSize()

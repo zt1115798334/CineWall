@@ -73,10 +73,10 @@ fun SearchScreen(state: AppState) {
 
     Column(Modifier.fillMaxSize().background(Bg)) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 16.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Ui.pagePad, vertical = Ui.headerPadY),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("跨站搜索", color = Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("跨站搜索", color = Gold, fontSize = Ui.headerSp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(16.dp))
             Text(
                 text = state.searchInfo,
@@ -93,7 +93,7 @@ fun SearchScreen(state: AppState) {
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 40.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = Ui.pagePad),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -139,8 +139,8 @@ fun SearchScreen(state: AppState) {
         } else {
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.Adaptive(minSize = 150.dp),
-                contentPadding = PaddingValues(start = 40.dp, end = 40.dp, top = 12.dp, bottom = 40.dp),
+                columns = GridCells.Adaptive(minSize = Ui.gridMin),
+                contentPadding = PaddingValues(start = Ui.pagePad, end = Ui.pagePad, top = 12.dp, bottom = Ui.pagePad),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.fillMaxSize()

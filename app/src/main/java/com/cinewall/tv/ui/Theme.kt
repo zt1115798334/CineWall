@@ -31,20 +31,36 @@ private val CineWallColors = darkColorScheme(
 private const val BASE_WIDTH_DP = 960f
 
 @Composable
-fun CineWallTheme(content: @Composable () -> Unit) {
+fun CineWallTheme(forceCompact: Boolean = false, content: @Composable () -> Unit) {
     val config = LocalConfiguration.current
     val density = LocalDensity.current
     // 部分盒子/电视在 4K 输出下仍上报 320dpi，dp 空间变成 1920×1080，整套 UI 视觉缩水一半。
     // 按 dp 宽度做密度归一：宽于基准就等比放大密度，把可用 dp 空间拉回 960 宽度。
     val factor = (config.screenWidthDp / BASE_WIDTH_DP).coerceIn(1f, 2f)
+    val metrics = UiMetrics(
+        pxWidth = config.screenWidthDp * config.densityDpi / 160,
+        pxHeight = config.screenHeightDp * config.densityDpi / 160,
+        rawWidthDp = config.screenWidthDp,
+        rawHeightDp = config.screenHeightDp,
+        widthDp = (config.screenWidthDp / factor).toInt(),
+        heightDp = (config.screenHeightDp / factor).toInt(),
+        density = density.density,
+        fontScale = density.fontScale,
+        densityFactor = factor,
+        compactOverride = forceCompact
+    )
+
     if (factor > 1.02f) {
         CompositionLocalProvider(
-            LocalDensity provides Density(density.density * factor, density.fontScale)
+            LocalDensity provides Density(density.density * factor, density.fontScale),
+            LocalUiMetrics provides metrics
         ) {
             Theme(content)
         }
     } else {
-        Theme(content)
+        CompositionLocalProvider(LocalUiMetrics provides metrics) {
+            Theme(content)
+        }
     }
 }
 
