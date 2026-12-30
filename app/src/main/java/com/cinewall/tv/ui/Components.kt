@@ -32,12 +32,16 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.cinewall.tv.data.Vod
 
-/** 海报卡：影视墙、分类页、搜索结果三处共用，保证视觉与焦点行为一致。 */
+/**
+ * 海报卡：影视墙、分类页、搜索结果三处共用，保证视觉与焦点行为一致。
+ * [width] 传 null 表示「铺满单元格」——栅格页用它，避免固定宽度在窄屏溢出、
+ * 在超宽屏留出大片空档；横向滚动行里仍传固定宽度（LazyRow 需要确定尺寸）。
+ */
 @Composable
 fun PosterCard(
     vod: Vod,
     modifier: Modifier = Modifier,
-    width: Dp = 158.dp,
+    width: Dp? = 158.dp,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -45,7 +49,7 @@ fun PosterCard(
 
     Column(
         modifier = modifier
-            .width(width)
+            .then(if (width == null) Modifier.fillMaxWidth() else Modifier.width(width))
             .onFocusChanged { focused = it.isFocused }
             .scale(scale)
             .clip(RoundedCornerShape(10.dp))

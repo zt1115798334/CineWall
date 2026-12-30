@@ -84,7 +84,7 @@ fun SearchScreen(state: AppState) {
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.width(520.dp)
+                modifier = Modifier.weight(1f, fill = false).widthIn(max = 520.dp)
             )
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { state.navigate(Screen.Wall) }) {
@@ -139,7 +139,7 @@ fun SearchScreen(state: AppState) {
         } else {
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.Fixed(6),
+                columns = GridCells.Adaptive(minSize = 150.dp),
                 contentPadding = PaddingValues(start = 40.dp, end = 40.dp, top = 12.dp, bottom = 40.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -152,7 +152,7 @@ fun SearchScreen(state: AppState) {
                     PosterCard(
                         vod = item.vod,
                         modifier = Modifier.focusRequester(requester),
-                        width = 168.dp
+                        width = null
                     ) {
                         state.openDetail(item.vod, item.site, rowKey = item.site.key, origin = Screen.Search)
                     }

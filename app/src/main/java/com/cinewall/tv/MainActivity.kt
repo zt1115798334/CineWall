@@ -4,6 +4,9 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.cinewall.tv.ui.CategoryScreen
 import com.cinewall.tv.ui.CineWallTheme
 import com.cinewall.tv.ui.ConfigScreen
@@ -18,6 +21,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 电视上没有状态栏，但同一份 APK 装到平板/带 UI 的盒子上会被 SystemBar 挤位，
+        // 这里统一走 edge-to-edge 并隐藏系统栏，保证 720p/1080p/4K 下画面都是满屏。
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
         state = AppState(applicationContext)
         applyLaunchConfig(intent)
         state.boot()

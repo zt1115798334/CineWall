@@ -140,7 +140,9 @@ fun CategoryScreen(state: AppState) {
         } else {
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.Fixed(6),
+                // Adaptive 而非 Fixed(6)：960dp 上仍是 6 列，窄屏自动降列、超宽屏自动增列，
+                // 不会出现「6 列挤成 35dp 一条」或「6 列各留 130dp 空白」。
+                columns = GridCells.Adaptive(minSize = 150.dp),
                 contentPadding = PaddingValues(start = 40.dp, end = 40.dp, top = 10.dp, bottom = 40.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -153,7 +155,7 @@ fun CategoryScreen(state: AppState) {
                     PosterCard(
                         vod = vod,
                         modifier = Modifier.focusRequester(requester),
-                        width = 168.dp
+                        width = null
                     ) {
                         state.openDetail(
                             vod, site,

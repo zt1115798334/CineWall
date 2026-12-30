@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -146,8 +147,9 @@ private fun Header(state: AppState) {
             fontSize = 13.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(440.dp)
+            modifier = Modifier.weight(1f, fill = false).widthIn(max = 440.dp)
         )
+        Spacer(Modifier.weight(1f))
         Spacer(Modifier.width(16.dp))
         TextButton(onClick = { state.navigate(Screen.Search) }) {
             Text("搜索", color = Gold, fontSize = 14.sp)

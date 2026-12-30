@@ -189,9 +189,12 @@ fun DetailScreen(state: AppState) {
         Column(
             Modifier
                 .fillMaxHeight()
-                // 无剧照时右侧立着海报，信息区让出那一条，避免文字压图
-                .fillMaxWidth(if (hasBackdrop) 1f else 0.66f)
-                .padding(horizontal = 48.dp, vertical = 36.dp)
+                // 用绝对边距而不是百分比：无剧照时右侧立着 300dp 海报（右缘 56dp），
+                // 信息区让出 360dp 就永远不压图，且与屏幕宽窄无关。
+                .padding(
+                    start = 48.dp, top = 36.dp, bottom = 36.dp,
+                    end = if (hasBackdrop) 48.dp else 360.dp
+                )
                 .graphicsLayer {
                     alpha = contentAlpha
                     translationY = contentRise
