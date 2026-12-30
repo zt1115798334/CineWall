@@ -50,22 +50,24 @@ fun ConfigScreen(state: AppState) {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = Ui.pagePad, vertical = Ui.pagePadY)
     ) {
-        Text("资源接口", color = Gold, fontSize = Ui.headerSp, fontWeight = FontWeight.Bold)
+        Text("设置", color = Gold, fontSize = Ui.headerSp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text(
-            "支持 TVBox type 0（XML CMS）与 type 1（JSON CMS）；多仓配置（urls 数组）会自动展开。" +
-                "type 3 的 jar 源本版本不支持，会被自动跳过。\n" +
-                "若填了增强服务地址（MediaFusion），影视墙改由它一次返回：自带 TMDB 横版剧照与播放线路。",
+            "两处都可留空：只填资源接口 = 直连源站；只填增强服务 = 走 MediaFusion 的墙。\n" +
+                "资源接口支持 TVBox type 0（XML CMS）/ type 1（JSON CMS），多仓会自动展开，type 3 的 jar 源跳过。",
             color = TextDim,
             fontSize = 13.sp
         )
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(20.dp))
+
+        Text("资源接口（TVBox）", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
 
         TextField(
             value = configUrl,
             onValueChange = { configUrl = it },
             singleLine = true,
-            label = { Text("资源接口地址（饭太硬单仓/多仓 JSON，或 /api/v1/tvbox/config）") },
+            label = { Text("饭太硬单仓/多仓 JSON，或自建 /api/v1/tvbox/config") },
             modifier = Modifier.widthIn(max = 900.dp).fillMaxWidth(),
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = CardBg,
@@ -80,11 +82,15 @@ fun ConfigScreen(state: AppState) {
 
         Spacer(Modifier.height(14.dp))
 
+        Text("增强服务（可选）", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(6.dp))
+
         TextField(
             value = serverUrl,
             onValueChange = { serverUrl = it },
             singleLine = true,
-            label = { Text("增强服务地址（选填，例如 http://192.168.1.11:18091）") },            modifier = Modifier.widthIn(max = 900.dp).fillMaxWidth(),
+            label = { Text("例如 http://192.168.1.11:18091") },
+            modifier = Modifier.widthIn(max = 900.dp).fillMaxWidth(),
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = CardBg,
                 unfocusedContainerColor = CardBg,

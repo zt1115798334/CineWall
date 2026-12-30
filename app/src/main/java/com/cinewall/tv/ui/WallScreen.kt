@@ -158,25 +158,29 @@ private fun Header(state: AppState) {
             Text("收藏 · 历史", color = Gold, fontSize = 14.sp)
         }
         TextButton(onClick = { state.navigate(Screen.Config) }) {
-            Text("资源设置", color = Gold, fontSize = 14.sp)
+            Text("设置", color = Gold, fontSize = 14.sp)
         }
     }
 }
 
 @Composable
 private fun EmptyWall(state: AppState) {
+    // 首启不再往用户脸上糊「两个地址」的教程：空态只留一句指向设置的话，
+    // 具体填什么在「设置」页里讲。没有可聚焦元素时遥控器等于失灵，所以这里自己落一次焦点。
+    val enter = remember { FocusRequester() }
+    LaunchedEffect(state.sites.isEmpty()) {
+        if (state.sites.isEmpty()) {
+            delay(120)
+            runCatching { enter.requestFocus() }
+        }
+    }
     Column(Modifier.fillMaxSize().padding(horizontal = Ui.pagePad, vertical = if (Ui.compact) 14.dp else 24.dp)) {
-        Text("影视墙还没有内容", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        Text("影视墙还是空的", color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(10.dp))
-        Text(
-            "先在「资源设置」里填一个 TVBox type 0/1 接口地址（如饭太硬单仓 JSON），" +
-                "或填入你自建 MediaFusion 的 /api/v1/tvbox/config，保存后即可生成海报墙。",
-            color = TextDim,
-            fontSize = 14.sp
-        )
+        Text("去「设置」里挑一个源就能出墙：饭太硬的 TVBox 接口，或你自建的 MediaFusion 增强服务。", color = TextDim, fontSize = 14.sp)
         Spacer(Modifier.height(18.dp))
-        TextButton(onClick = { state.navigate(Screen.Config) }) {
-            Text("去配置资源接口", color = Gold, fontSize = 14.sp)
+        TextButton(onClick = { state.navigate(Screen.Config) }, modifier = Modifier.focusRequester(enter)) {
+            Text("打开设置", color = Gold, fontSize = 15.sp)
         }
     }
 }
