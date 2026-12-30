@@ -1,0 +1,130 @@
+package com.cinewall.tv.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.cinewall.tv.AppState
+import com.cinewall.tv.Screen
+
+@Composable
+fun SearchScreen(state: AppState) {
+    BackHandler { state.navigate(Screen.Wall) }
+    var query by remember { mutableStateOf(state.searchQuery) }
+
+    Column(Modifier.fillMaxSize().background(Bg)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("跨站搜索", color = Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(16.dp))
+            Text(
+                text = state.searchInfo,
+                color = TextDim,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width(520.dp)
+            )
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { state.navigate(Screen.Wall) }) {
+                Text("返回影视墙", color = Gold, fontSize = 14.sp)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 40.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            TextField(
+                value = query,
+                onValueChange = {
+                    query = it
+                    state.updateSearchQuery(it)
+                },
+                singleLine = true,
+                label = { Text("片名 / 关键词") },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { state.runSearch() }),
+                modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+            Button(
+                onClick = { state.runSearch() },
+                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Color(0xFF17130E))
+            ) {
+                Text(if (state.searchLoading) "搜索中…" else "搜索", fontSize = 14.sp)
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        if (state.searchResults.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = if (state.searchLoading) "正在并发查询各站点…" else "输入关键词后回车或点「搜索」",
+                    color = TextDim,
+                    fontSize = 15.sp
+                )
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(6),
+                contentPadding = PaddingValues(start = 40.dp, end = 40.dp, top = 12.dp, bottom = 40.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(state.searchResults) { item ->
+                    PosterCard(vod = item.vod, width = 168.dp) {
+                        state.openDetail(item.vod, item.site)
+                    }
+                }
+            }
+        }
+    }
+}

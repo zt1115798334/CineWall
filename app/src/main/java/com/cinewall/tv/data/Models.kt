@@ -42,6 +42,15 @@ data class WallRow(
     val items: List<Vod>
 )
 
+/** 跨站搜索/聚合后的条目：必须记住它来自哪个站点，详情与播放都要用。 */
+data class SourcedVod(val vod: Vod, val site: TvSite)
+
+/** 一次影视墙装配的产物：行 + 各站点的分类，分类页要用。 */
+data class WallBuild(
+    val rows: List<WallRow>,
+    val classes: Map<String, List<VodClass>>
+)
+
 data class Episode(val name: String, val url: String)
 
 data class PlayLine(val name: String, val episodes: List<Episode>)

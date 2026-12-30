@@ -1,16 +1,11 @@
 package com.cinewall.tv.ui
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,29 +14,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import com.cinewall.tv.Screen
 import com.cinewall.tv.AppState
+import com.cinewall.tv.Screen
 import com.cinewall.tv.data.Vod
 import com.cinewall.tv.data.WallRow
 
@@ -49,6 +33,20 @@ import com.cinewall.tv.data.WallRow
 fun WallScreen(state: AppState) {
     Column(Modifier.fillMaxSize().background(Bg)) {
         Header(state)
+
+        if (state.sites.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 40.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(state.sites) { site ->
+                    Pill(site.name) { state.openCategory(site) }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+
         if (state.loading) {
             LinearProgressIndicator(
                 modifier = Modifier.fillMaxWidth().height(3.dp),
@@ -56,6 +54,7 @@ fun WallScreen(state: AppState) {
                 trackColor = CardBg
             )
         }
+
         if (state.rows.isEmpty()) {
             EmptyWall(state)
         } else {
@@ -87,9 +86,12 @@ private fun Header(state: AppState) {
             fontSize = 13.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(520.dp)
+            modifier = Modifier.width(440.dp)
         )
         Spacer(Modifier.width(16.dp))
+        TextButton(onClick = { state.navigate(Screen.Search) }) {
+            Text("搜索", color = Gold, fontSize = 14.sp)
+        }
         TextButton(onClick = { state.navigate(Screen.Config) }) {
             Text("资源设置", color = Gold, fontSize = 14.sp)
         }
@@ -131,57 +133,5 @@ private fun WallRowBlock(row: WallRow, onOpen: (Vod) -> Unit) {
         ) {
             items(row.items) { vod -> PosterCard(vod) { onOpen(vod) } }
         }
-    }
-}
-
-@Composable
-private fun PosterCard(vod: Vod, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(targetValue = if (focused) 1.08f else 1f, label = "posterScale")
-
-    Column(
-        modifier = Modifier
-            .width(158.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .scale(scale)
-            .clip(RoundedCornerShape(10.dp))
-            .background(CardBg)
-            .border(
-                width = if (focused) 2.dp else 0.dp,
-                color = if (focused) Gold else Color.Transparent,
-                shape = RoundedCornerShape(10.dp)
-            )
-            .clickable(onClick = onClick)
-    ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Color(0xFF101014))) {
-            AsyncImage(
-                model = vod.pic,
-                contentDescription = vod.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            if (vod.remarks.isNotBlank()) {
-                Text(
-                    text = vod.remarks,
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(6.dp)
-                        .background(Color(0x99000000), RoundedCornerShape(4.dp))
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                )
-            }
-        }
-        Text(
-            text = vod.name,
-            color = TextMain,
-            fontSize = 13.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 7.dp, bottom = 9.dp)
-        )
     }
 }

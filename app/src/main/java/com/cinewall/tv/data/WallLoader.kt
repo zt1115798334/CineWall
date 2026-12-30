@@ -8,24 +8,37 @@ import kotlinx.coroutines.coroutineScope
 /**
  * 影视墙数据装配：每个站点并发拉首页，首页为空则退一步拉它的第一个分类。
  * 并发是有意的——电视盒子串行拉 5 个源会卡到用户以为死机。
+ * 同时把每个站点的分类表带回去，分类页直接复用，省一次请求。
  */
 class WallLoader(private val cms: CmsClient = CmsClient()) {
 
-    suspend fun buildRows(sites: List<TvSite>, perRow: Int = 18): List<WallRow> = coroutineScope {
-        sites
-            .map { site -> async(Dispatchers.IO) { rowOf(site, perRow) } }
+    suspend fun build(sites: List<TvSite>, perRow: Int = 18): WallBuild = coroutineScope {
+        val results = sites
+            .map { site -> async(Dispatchers.IO) { site to probe(site, perRow) } }
             .awaitAll()
-            .filterNotNull()
+
+        val classes = LinkedHashMap<String, List<VodClass>>()
+        results.forEach { (site, probe) ->
+            if (probe.classes.isNotEmpty()) classes[site.key] = probe.classes
+        }
+        WallBuild(results.mapNotNull { it.second.row }, classes)
     }
 
-    private suspend fun rowOf(site: TvSite, perRow: Int): WallRow? {
+    private suspend fun probe(site: TvSite, perRow: Int): Probe {
         val home = runCatching { cms.home(site) }.getOrNull()
-        if (home != null && home.list.isNotEmpty()) {
-            return WallRow(site.name, site, home.list.take(perRow))
+            ?: return Probe(null, emptyList())
+        if (home.list.isNotEmpty()) {
+            return Probe(WallRow(site.name, site, home.list.take(perRow)), home.classes)
         }
-        val firstClass = home?.classes?.firstOrNull() ?: return null
-        val page = runCatching { cms.category(site, firstClass.typeId, 1) }.getOrNull() ?: return null
-        if (page.list.isEmpty()) return null
-        return WallRow("${site.name} · ${firstClass.typeName}", site, page.list.take(perRow))
+        val firstClass = home.classes.firstOrNull() ?: return Probe(null, home.classes)
+        val page = runCatching { cms.category(site, firstClass.typeId, 1) }.getOrNull()
+            ?: return Probe(null, home.classes)
+        if (page.list.isEmpty()) return Probe(null, home.classes)
+        return Probe(
+            WallRow("${site.name} · ${firstClass.typeName}", site, page.list.take(perRow)),
+            home.classes
+        )
     }
+
+    private data class Probe(val row: WallRow?, val classes: List<VodClass>)
 }

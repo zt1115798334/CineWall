@@ -4,9 +4,11 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import com.cinewall.tv.ui.CategoryScreen
 import com.cinewall.tv.ui.CineWallTheme
 import com.cinewall.tv.ui.ConfigScreen
 import com.cinewall.tv.ui.DetailScreen
+import com.cinewall.tv.ui.SearchScreen
 import com.cinewall.tv.ui.WallScreen
 
 class MainActivity : ComponentActivity() {
@@ -25,6 +27,8 @@ class MainActivity : ComponentActivity() {
                     Screen.Wall -> WallScreen(state)
                     Screen.Config -> ConfigScreen(state)
                     Screen.Detail -> DetailScreen(state)
+                    Screen.Category -> CategoryScreen(state)
+                    Screen.Search -> SearchScreen(state)
                 }
             }
         }

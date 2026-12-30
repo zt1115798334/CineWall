@@ -7,9 +7,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.cinewall.tv.data.CmsClient
 import com.cinewall.tv.data.ConfigLoader
+import com.cinewall.tv.data.SearchLoader
+import com.cinewall.tv.data.SourcedVod
 import com.cinewall.tv.data.Store
 import com.cinewall.tv.data.TvSite
 import com.cinewall.tv.data.Vod
+import com.cinewall.tv.data.VodClass
 import com.cinewall.tv.data.WallLoader
 import com.cinewall.tv.data.WallRow
 import kotlinx.coroutines.CoroutineScope
@@ -21,11 +24,12 @@ sealed interface Screen {
     data object Wall : Screen
     data object Config : Screen
     data object Detail : Screen
+    data object Category : Screen
+    data object Search : Screen
 }
 
 /**
- * 全部界面状态收在这里：影视墙 / 设置 / 详情三屏，没有导航库，
- * 电视端页面少，用状态切换比 NavHost 更省心（也避免返回栈错乱）。
+ * 全部界面状态收在这里，没有导航库：电视端页面少，用状态切换比 NavHost 更省心。
  */
 class AppState(private val context: Context) {
 
@@ -33,6 +37,7 @@ class AppState(private val context: Context) {
     private val cms = CmsClient()
     private val configLoader = ConfigLoader(cms)
     private val wallLoader = WallLoader(cms)
+    private val searchLoader = SearchLoader(cms)
 
     var screen by mutableStateOf<Screen>(Screen.Wall)
         private set
@@ -49,11 +54,17 @@ class AppState(private val context: Context) {
     var rows by mutableStateOf<List<WallRow>>(emptyList())
         private set
 
+    /** site.key -> 分类表，影视墙加载时顺带带回。 */
+    var siteClasses by mutableStateOf<Map<String, List<VodClass>>>(emptyMap())
+        private set
+
     var loading by mutableStateOf(false)
         private set
 
     var status by mutableStateOf("尚未加载资源接口")
         private set
+
+    // ---------------------------------------------------------------- 详情
 
     var current by mutableStateOf<Vod?>(null)
         private set
@@ -62,6 +73,40 @@ class AppState(private val context: Context) {
         private set
 
     var detailLoading by mutableStateOf(false)
+        private set
+
+    // ------------------------------------------------------------ 分类浏览
+
+    var browseSite by mutableStateOf<TvSite?>(null)
+        private set
+
+    var browseClass by mutableStateOf<VodClass?>(null)
+        private set
+
+    var browseItems by mutableStateOf<List<Vod>>(emptyList())
+        private set
+
+    var browsePage by mutableStateOf(1)
+        private set
+
+    var browseHasMore by mutableStateOf(false)
+        private set
+
+    var browseLoading by mutableStateOf(false)
+        private set
+
+    // ---------------------------------------------------------------- 搜索
+
+    var searchQuery by mutableStateOf("")
+        private set
+
+    var searchResults by mutableStateOf<List<SourcedVod>>(emptyList())
+        private set
+
+    var searchLoading by mutableStateOf(false)
+        private set
+
+    var searchInfo by mutableStateOf("输入关键词后按搜索，会并发查询全部站点并跨站去重")
         private set
 
     fun navigate(target: Screen) {
@@ -98,10 +143,11 @@ class AppState(private val context: Context) {
                 return@launch
             }
             status = "已加载 ${loaded.size} 个站点，正在生成影视墙…"
-            runCatching { wallLoader.buildRows(loaded) }
+            runCatching { wallLoader.build(loaded) }
                 .onSuccess { built ->
-                    rows = built
-                    status = "影视墙就绪：${built.size} 行 / ${built.sumOf { row -> row.items.size }} 张海报"
+                    rows = built.rows
+                    siteClasses = built.classes
+                    status = "影视墙就绪：${built.rows.size} 行 / ${built.rows.sumOf { row -> row.items.size }} 张海报"
                 }
                 .onFailure { status = "影视墙生成失败：${it.message}" }
             loading = false
@@ -128,5 +174,90 @@ class AppState(private val context: Context) {
             .putExtra(PlayerActivity.EXTRA_TITLE, title)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
+    }
+
+    // ------------------------------------------------------------ 分类浏览
+
+    fun openCategory(site: TvSite) {
+        browseSite = site
+        browseItems = emptyList()
+        browsePage = 1
+        browseHasMore = true
+        browseLoading = false
+        val first = siteClasses[site.key].orEmpty().firstOrNull()
+        browseClass = first
+        screen = Screen.Category
+        if (first == null) {
+            status = "该站点没有返回分类，无法浏览"
+        } else {
+            loadCategoryPage(reset = true)
+        }
+    }
+
+    fun selectClass(cls: VodClass) {
+        if (browseClass?.typeId == cls.typeId) return
+        browseClass = cls
+        browseItems = emptyList()
+        browsePage = 1
+        browseHasMore = true
+        loadCategoryPage(reset = true)
+    }
+
+    fun loadMoreCategory() {
+        if (browseLoading || !browseHasMore) return
+        loadCategoryPage(reset = false)
+    }
+
+    private fun loadCategoryPage(reset: Boolean) {
+        val site = browseSite ?: return
+        val cls = browseClass ?: return
+        if (browseLoading) return
+        scope.launch {
+            browseLoading = true
+            val nextPage = if (reset) 1 else browsePage + 1
+            val page = runCatching { cms.category(site, cls.typeId, nextPage) }.getOrNull()
+            if (page == null || page.list.isEmpty()) {
+                browseHasMore = false
+                browseLoading = false
+                return@launch
+            }
+            val before = if (reset) emptyList() else browseItems
+            val merged = (before + page.list).distinctBy { "${it.id}|${it.name}" }
+            browseItems = merged
+            browsePage = nextPage
+            // 没有 total 字段的源靠“本页是否带来新条目”判断是否到底
+            browseHasMore = merged.size > before.size && nextPage < 60
+            browseLoading = false
+        }
+    }
+
+    // ---------------------------------------------------------------- 搜索
+
+    fun updateSearchQuery(query: String) {
+        searchQuery = query
+    }
+
+    fun runSearch() {
+        val query = searchQuery.trim()
+        if (query.isEmpty()) return
+        val targets = sites.filter { it.searchable }
+        if (targets.isEmpty()) {
+            searchInfo = "没有可搜索的站点，先在资源设置里加载接口"
+            return
+        }
+        scope.launch {
+            searchLoading = true
+            searchInfo = "正在并发搜索 ${targets.size} 个站点…"
+            val results = runCatching { searchLoader.search(targets, query) }
+                .onFailure { searchInfo = "搜索失败：${it.message}" }
+                .getOrDefault(emptyList())
+            searchResults = results
+            searchInfo = if (results.isEmpty()) {
+                "没有找到「$query」"
+            } else {
+                "「$query」命中 ${results.size} 条（已跨站去重）"
+            }
+            searchLoading = false
+        }
     }
 }
