@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import com.cinewall.tv.data.CmsClient
 import com.cinewall.tv.data.ConfigCandidate
 import com.cinewall.tv.data.ConfigLoader
+import com.cinewall.tv.data.SpiderSource
 import com.cinewall.tv.data.Episode
 import com.cinewall.tv.data.FavoriteEntry
 import com.cinewall.tv.data.HistoryEntry
@@ -117,6 +118,10 @@ class AppState(private val context: Context) {
 
     /** 导航页模式下，逐个试过的入口及各自结局。 */
     var configCandidates by mutableStateOf<List<ConfigCandidate>>(emptyList())
+        private set
+
+    /** 配置中识别到的 type 3 Java Spider，保留原始 ext 与包信息供后续桥接。 */
+    var spiderSources by mutableStateOf<List<SpiderSource>>(emptyList())
         private set
 
     /** 列表页离场时登记的焦点位置，回来时由各自列表页消费。 */
@@ -238,6 +243,7 @@ class AppState(private val context: Context) {
             val configured = loaded.sites
             configNote = loaded.note
             configCandidates = loaded.candidates
+            spiderSources = loaded.spiderSources
             // 只填了增强服务地址时，代理地址也能从它推出来，不用用户手填
             imgProxy = loaded.imgProxy.takeIf { it.enabled } ?: proxyForServer()
 
