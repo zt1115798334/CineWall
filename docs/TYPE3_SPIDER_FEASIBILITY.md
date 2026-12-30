@@ -84,3 +84,38 @@ Expand-Archive spider.jar out ; Get-ChildItem out -Recurse
 # 4) 看类（build-tools 自带 dexdump）
 dexdump -f out/classes.dex | Select-String 'Class descriptor'
 ```
+
+## 7. 补充验证：FongMi/CatVodSpider 可用（推荐作为 M1 验收样本）
+
+仓库：`https://github.com/FongMi/CatVodSpider`（基于 CatVod 的 Java / Python / QuickJS 爬虫范例）。
+实测（2026-12-30，codeload 拉取 main 分支 25.5 MB）：
+
+| 项 | 结果 |
+| --- | --- |
+| 工程形态 | Android app 模块，`namespace com.github.catvod`，Java 17，`build.bat` / `gradlew spiderJar` 打包（R8） |
+| 预构建产物 | `jar/custom_spider.jar` 159 KB + `.md5` |
+| 产物结构 | 仅 `classes.dex`（362,620 B）+ `MANIFEST.MF`，**无 `.so`、无 `.guard`** → 明文，可用 `DexClassLoader` |
+| 类数 | 269（`com/github/catvod/spider/{Demo,AList,MQiTV,Market,Proxy,Push,DemoData}` + 合并后的 jsoup） |
+| 代码真实性 | `Demo` 有 11 个方法（`homeContent/categoryContent/detailContent/searchContent/playerContent/init` 等），不是壳 |
+| 宿主 API 契约 | `app/libs/catvod-api.jar` 151 KB / 59 个类：`com.github.catvod.crawler.{Spider,SpiderDebug}`、`com.github.catvod.net.*`(30)、`com.github.catvod.utils.*`(16) |
+| 编译期依赖 | okhttp、gson、guava、androidx.annotation/core、jsoup（`implementation jsoup`），`quickjs-api.jar` 供 JS 爬虫 |
+| type 3 三种形态 | Java：`api = "csp_Demo"` + 配置的 `spider` jar；Python：`api = "./python/spider.py"`；QuickJS：`api = "./javascript/spider.js"` |
+
+结论：**这份仓库可以直接作为 type 3（Java 通路）的接口契约与验收样本**，与饭太硬的加固包形成对照 —— 前者明文可跑，后者加密不可跑。
+
+### 许可提示
+该仓库根目录无 LICENSE 文件；CatVod / FongMi 系项目通常为 GPL-3.0。`catvod-api.jar` 是编译产物。建议**按签名自行复刻** `com.github.catvod.*` 的必要类（签名属于接口事实），不要把原 jar 直接塞进 APK，避免把 CineWall 拖入 GPL 传染；README 里注明来源与致谢。
+
+## 8. M1 实施清单（Java spider 通路）
+
+1. **配置层**：`type 3` 站点不再直接丢弃，按 `api` 分流：`csp_Xxx` → Java 通路；`./x.py` → Python（后置）；`./x.js` → QuickJS（后置）。`ext` 原样保留（字符串或对象都转成字符串传给 `init`）。
+2. **SpiderBridge**：下载配置里的 `spider`（剥掉 `;md5;<hash>`）、落 `filesDir/spiders/`、`DexClassLoader(jar, optimizedDir, null, parent)`。
+3. **API 复刻**：`crawler.Spider`（抽象类 + 6 个方法签名）、`crawler.SpiderDebug`、`net.Net`（get/post + Cookie/Session + Result 回调）、`utils.*` 中被 spider 实际引用的部分；App 侧补 `jsoup`、`guava` 依赖。
+4. **结果映射**：spider 返回 TVBox 原生 JSON（`{class:[{type_id,type_name}], list:[{vod_id,vod_name,vod_pic,vod_remarks,...}]}`）→ 现有 `Vod` / `VodClass`；`detailContent` 的 `vod_play_from` / `vod_play_url` 交给现有 `PlayParser`；`playerContent` 只支持 `parse=0` 直链，`parse=1` 先返回"需要解析器"。
+5. **加固探测**：jar 内出现 `assets/*.so`、`*.guard`，或 dex 类只有 `<init>` → 判定不支持并给出明确文案（这正是饭太硬的形态）。
+6. **依赖与体积**：`DexClassLoader` 只能在真机/模拟器验证；本机无设备，M1 以编译通过 + 结构校验为准，真机验收由你在电视上跑 `csp_Demo`。
+
+### 边界
+- 仅 ARM .so 的加固包永久无解（不合规逆向除外）。
+- Python 通路需要 chaquo（+约 20 MB，且涉及 Python 运行时许可），QuickJS 可用 `quickjs-api.jar`（823 KB）后置。
+- 部分 spider 依赖 Android UI（`Context`、`WebView`、主线程），在 App 内运行正常，在桌面 JVM 不可行。
