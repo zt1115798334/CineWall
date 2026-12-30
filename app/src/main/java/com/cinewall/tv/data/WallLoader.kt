@@ -63,10 +63,17 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
      *     这条兜底是唯一还能出片的路。
      */
     private suspend fun homeOf(site: TvSite): Pair<CmsPage, TvSite>? {
-        val direct = runCatching { withTimeoutOrNull(TIMEOUT_MS) { cms.home(site) } }.getOrNull()
+        val attempt = runCatching { withTimeoutOrNull(TIMEOUT_MS) { cms.home(site) } }
+        val direct = attempt.getOrNull()
         if (direct != null && (direct.list.isNotEmpty() || direct.classes.isNotEmpty())) {
             return direct to site
         }
+        // 取不到必须留证据：影视墙上少一行，用户只会以为 App 坏了，
+        // 而真正原因（DNS/证书/HTTP 码/解析空）只有日志里有。
+        Log.w(
+            TAG,
+            "${site.name} 首页未取到：${attempt.exceptionOrNull()?.message ?: "响应无 class/list"} · ${site.api}"
+        )
 
         if (site.isSpider) {
             val api = SpiderRuntime.extApi(site.ext)

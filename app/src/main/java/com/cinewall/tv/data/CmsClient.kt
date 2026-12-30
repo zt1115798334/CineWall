@@ -34,17 +34,11 @@ class CmsClient {
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
-        // 盒子的系统 DNS 常常解不了 .cf / .com 这类域名（公网直连却没问题），
-        // 系统解析失败时退到公共 DNS（UDP 223.5.5.5 等），不要直接把"解析失败"甩给用户。
-        .dns(object : Dns {
-            override fun lookup(hostname: String): List<InetAddress> {
-                val system = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrNull()
-                if (!system.isNullOrEmpty()) return system
-                val pub = PubDns.lookup(hostname)
-                if (pub.isNotEmpty()) return pub
-                return Dns.SYSTEM.lookup(hostname)
-            }
-        })
+        // 盒子的系统 DNS 常常被污染：实测平板把 `api.ukuapi.com` 解到 108.160.166.49、
+        // `caiji.dyttzyapi.com` 解到 69.63.181.12，连上去必然 10s 超时（同地址在电脑上一切正常）。
+        // 光"系统解析失败才退回公共 DNS"救不了这种情况——系统解析是"成功"的，只是给错了答案。
+        // 所以这里反过来：公共 DNS 先答，系统结果跟在后面兜底（内网域名只有系统解得出）。
+        .dns(CachedDns)
         .build()
 
     /** 拉取任意地址（用于配置/多仓），不带采集语义。 */
@@ -221,4 +215,35 @@ class CmsClient {
         .replace("&nbsp;", " ")
         .replace(Regex("\\s+"), " ")
         .trim()
+
+    /**
+     * 带缓存的 DNS：公共 DNS 优先，系统 DNS 兜底。
+     * 缓存是为了不让每次请求都去问一遍 UDP（一次查询在弱网下能到 3s），
+     * TTL 取 10 分钟——采集站换 IP 不频繁，够用。
+     */
+    private object CachedDns : Dns {
+
+        private const val TTL_MS = 10 * 60 * 1000L
+        private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<List<InetAddress>, Long>>()
+
+        override fun lookup(hostname: String): List<InetAddress> {
+            val now = System.currentTimeMillis()
+            cache[hostname]?.let { (ips, at) ->
+                if (now - at < TTL_MS && ips.isNotEmpty()) return ips
+            }
+
+            val merged = LinkedHashSet<InetAddress>()
+            // 顺序即优先级：DoH（防劫持）→ UDP 公共 DNS → 系统 DNS（内网域名只有它解得出）。
+            // DoH 已经答出地址时就不再走 UDP（4 个服务器最多能耗 12s），只补一次系统结果当备用路由。
+            val doh = runCatching { DohDns.lookup(hostname) }.getOrNull().orEmpty()
+            merged.addAll(doh)
+            if (doh.isEmpty()) {
+                runCatching { PubDns.lookup(hostname) }.getOrNull()?.let { merged.addAll(it) }
+            }
+            runCatching { Dns.SYSTEM.lookup(hostname) }.getOrNull()?.let { merged.addAll(it) }
+            val result = merged.toList()
+            if (result.isNotEmpty()) cache[hostname] = result to now
+            return result
+        }
+    }
 }

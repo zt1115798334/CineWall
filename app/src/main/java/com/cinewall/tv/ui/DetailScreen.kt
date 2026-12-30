@@ -82,7 +82,14 @@ fun DetailScreen(state: AppState) {
     BackHandler { state.goBackFromDetail() }
 
     val lines = remember(vod.id, vod.playFrom, vod.playUrl) { PlayParser.lines(vod, site.api) }
-    var lineIndex by remember(vod.id) { mutableStateOf(0) }
+    // 默认落到「能直接播」的那条线路上：采集源第一条往往是 `/share/<hash>` 分享页（HTML），
+    // 选中它点播放只会黑屏，用户会以为 App 坏了。真能出片的通常是 `ffm3u8` 这类直链线路。
+    var lineIndex by remember(vod.id) {
+        mutableStateOf(
+            lines.indexOfFirst { line -> line.episodes.any { PlayParser.looksPlayable(it.url) } }
+                .takeIf { it >= 0 } ?: 0
+        )
+    }
     val isFavorite = state.isFavorite(vod, site)
     val resumeEntry = state.historyFor(vod, site)
     val hasBackdrop = vod.backdrop.isNotBlank()

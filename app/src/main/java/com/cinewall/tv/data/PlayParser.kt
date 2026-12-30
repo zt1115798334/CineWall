@@ -44,4 +44,39 @@ object PlayParser {
         if (url.startsWith("/") && base != null) return base + url
         return url
     }
+
+    /**
+     * 这个地址能不能直接喂给播放器？
+     *
+     * 采集源的 `vod_play_from` 里常见两条线路：`feifan`（`/share/<hash>` 分享页，给浏览器看的 HTML）
+     * 和 `ffm3u8`（真正的 `index.m3u8`）。TVBox 之所以能播，是它的 spider 在播放前去把分享页
+     * 解析成真实的播放地址；我们直接把分享页塞给 ExoPlayer，只会得到
+     * `UnrecognizedInputFormatException: None of the available extractors ... could read the stream`。
+     * 所以先按后缀判断，不像流地址的就得先解析。
+     */
+    fun looksPlayable(url: String): Boolean {
+        val path = url.substringBefore('?').substringBefore('#').lowercase()
+        if (url.contains("m3u8", true)) return true
+        return path.endsWith(".mp4") || path.endsWith(".m3u") || path.endsWith(".mpd") ||
+            path.endsWith(".flv") || path.endsWith(".ts") || path.endsWith(".mkv")
+    }
+
+    /**
+     * 从分享页 HTML 里捞出真正的播放地址。
+     * 这类页面通常把地址写在 JS 变量或 JSON 里（`"url":"https:\/\/x\/index.m3u8"`），
+     * 所以要先还原转义斜杠再匹配。取不到就返回 null，由调用方给出可读提示，不要静默黑屏。
+     */
+    fun extractStream(html: String): String? {
+        val text = html.replace("\\/", "/").replace("\\\\", "\\")
+        val patterns = listOf(
+            Regex("""https?://[^"'\s\\]+?\.m3u8[^"'\s\\]*""", RegexOption.IGNORE_CASE),
+            Regex("""https?://[^"'\s\\]+?\.mp4[^"'\s\\]*""", RegexOption.IGNORE_CASE),
+            Regex("""https?://[^"'\s\\]+?\.mpd[^"'\s\\]*""", RegexOption.IGNORE_CASE)
+        )
+        for (pattern in patterns) {
+            val hit = pattern.find(text)?.value?.trim()
+            if (!hit.isNullOrBlank()) return hit
+        }
+        return null
+    }
 }
