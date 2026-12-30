@@ -181,6 +181,7 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
     private fun extractLinks(html: String, base: String): List<String> {
         val seen = LinkedHashMap<String, Boolean>()
         CLIPBOARD.findAll(html).forEach { seen[it.groupValues[1].trim()] = true }
+        COPY_CALL.findAll(html).forEach { seen[it.groupValues[1].trim()] = true }
         HREF.findAll(html).forEach { seen[it.groupValues[1].trim()] = true }
         RAW_URL.findAll(html).forEach { seen[it.value.trim()] = true }
         return seen.keys
@@ -283,8 +284,9 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         val UA_HEADER = mapOf("User-Agent" to BROWSER_UA)
 
-        val CLIPBOARD = Regex("""data-clipboard-text=["']([^"']+)["']""")
-        val HREF = Regex("""href=["']([^"']+)["']""")
+        val CLIPBOARD = Regex("""(?i)data-clipboard-text\s*=\s*["']([^"']+)["']""")
+        val COPY_CALL = Regex("""(?i)(?:copy|copyText|clipboard\.writeText)\s*\(\s*["']([^"']+)["']\s*\)""")
+        val HREF = Regex("""(?i)href\s*=\s*["']([^"']+)["']""")
         val RAW_URL = Regex("""https?://[^\s"'<>)]{4,}""", RegexOption.IGNORE_CASE)
         val ASSET = Regex(
             """(?i)\.(css|js|png|jpg|jpeg|gif|svg|ico|woff2?|ttf)(\?|$)""" +
