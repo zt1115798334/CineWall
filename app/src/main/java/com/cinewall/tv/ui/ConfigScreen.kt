@@ -139,11 +139,19 @@ fun ConfigScreen(state: AppState) {
                 color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold
             )
             state.configCandidates.forEach { c ->
+                val counts = buildString {
+                    if (c.sites > 0) append("${c.sites} 站")
+                    if (c.spiders > 0) {
+                        if (isNotEmpty()) append(" + ")
+                        append("${c.spiders} spider")
+                    }
+                    if (isEmpty()) append("0 站")
+                }
                 Text(
-                    text = (if (c.ok) "✓ " else "✗ ") + "${c.sites} 站 · ${c.note}\n${c.url}",
+                    text = (if (c.ok) "✓ " else "✗ ") + "$counts · ${c.note}\n${c.url}",
                     color = if (c.ok) Color(0xFF9FB08A) else Color(0xFFB08A80),
                     fontSize = 11.sp,
-                    maxLines = 2,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
             }

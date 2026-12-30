@@ -6,7 +6,14 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.zip.ZipInputStream
 
 /** 导航页里试过的一个入口，用于在设置页如实列出每个地址的结局。 */
-data class ConfigCandidate(val url: String, val sites: Int, val ok: Boolean, val note: String)
+data class ConfigCandidate(
+    val url: String,
+    val sites: Int,
+    val ok: Boolean,
+    val note: String,
+    /** 该入口识别出的 type 3 spider 站点数：它们不是 HTTP 站点，但同样可以跑。 */
+    val spiders: Int = 0
+)
 
 data class SpiderSource(
     val key: String,
@@ -42,7 +49,7 @@ data class LoadedConfig(
  */
 class ConfigLoader(private val cms: CmsClient = CmsClient()) {
 
-    private data class Ingest(val sites: Int, val html: String?, val note: String)
+    private data class Ingest(val sites: Int, val html: String?, val note: String, val spiders: Int = 0)
 
     suspend fun load(url: String): LoadedConfig {
         val out = LinkedHashMap<String, TvSite>()
@@ -62,12 +69,19 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
                 val tmp = LinkedHashMap<String, TvSite>()
                 val r = ingest(link, tmp, proxies, spiderSources, 1)
                 out.putAll(tmp)
-                candidates += ConfigCandidate(link, r.sites, r.sites > 0, r.note)
+                candidates += ConfigCandidate(
+                    url = link,
+                    sites = r.sites,
+                    ok = r.sites > 0 || r.spiders > 0,
+                    note = r.note,
+                    spiders = r.spiders
+                )
             }
-            note = if (out.isEmpty()) {
+            note = if (out.isEmpty() && candidates.none { it.spiders > 0 }) {
                 "这是导航页：列出 ${candidates.size} 个入口，逐个试过都不可用"
             } else {
-                "从导航页接入：${candidates.count { it.ok }} 个入口可用，共 ${out.size} 个站点"
+                "从导航页接入：${candidates.count { it.ok }} 个入口可用，" +
+                    "共 ${out.size} 个 HTTP 站点 + ${candidates.sumOf { it.spiders }} 个 spider 源"
             }
         }
 
@@ -91,13 +105,14 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
 
         // 顶层用浏览器 UA：饭太硬这类站点对 okhttp UA 直接回一张位图，
         // 换 UA 才拿得到真正的导航页 HTML。
-        val header = if (depth == 0) UA_HEADER else emptyMap()
-        val bytes = runCatching { cms.rawBytes(url, header) }
-            .getOrElse { return Ingest(0, null, "请求失败：${it.message}") }
+        // 顶层用浏览器头：饭太硬这类站点对 okhttp UA 直接回一张位图，
+        // 而且它们还会看 Accept / Accept-Language / Sec-Fetch-*，只换 UA 有时仍被挡。
+        val bytes = runCatching { fetch(url, depth == 0) }
+            .getOrElse { return Ingest(0, null, "请求失败：${describe(it)}") }
         if (bytes.isEmpty()) return Ingest(0, null, "响应为空")
 
         when (magicOf(bytes)) {
-            MIME_IMAGE -> return Ingest(0, null, "返回的是一张图片（站点反爬占位），不是配置")
+            MIME_IMAGE -> return Ingest(0, null, "返回的是一张图片（站点反爬占位），换浏览器头重试后仍是图片")
             MIME_ZIP -> return Ingest(0, null, "返回的是 jar/zip 包，不是配置")
         }
 
@@ -137,16 +152,36 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
 
         val sites = obj.arr("sites")
         val type3 = sites.count { it.isJsonObject && it.asJsonObject.intOr("type", 1) > 2 }
+        val jarApi = obj.str("spider").substringBefore(';')
         if (added == 0) {
             if (type3 > 0) {
-                val spider = obj.str("spider").substringBefore(';')
-                val verdict = if (spider.startsWith("http")) probeJar(spider) else "未提供可探测的 spider URL"
-                return Ingest(0, null, "${sites.size()} 个站点中有 $type3 个 type 3（Spider）；$verdict")
+                val verdict = if (jarApi.startsWith("http")) probeJar(jarApi) else "未提供 spider 包地址"
+                return Ingest(0, null, "$type3 个 type 3（Spider）站点，交给 App 内运行桥；$verdict", spiders = type3)
             }
             return Ingest(0, null, if (sites.size() > 0) "${sites.size()} 个站点，但没有可用的 HTTP CMS（type 0/1）" else "配置里没有 sites")
         }
-        val skipped = if (type3 > 0) "；另有 $type3 个 type 3 暂未接入" else ""
-        return Ingest(added, null, "解析到 $added 个可用站点$skipped")
+        val spiderNote = if (type3 > 0) "；另有 $type3 个 spider 站点在运行桥里" else ""
+        return Ingest(added, null, "解析到 $added 个 HTTP 站点$spiderNote", spiders = type3)
+    }
+
+    /**
+     * 抓一次配置。顶层先带完整浏览器头；万一还是回图片，换一套头（不同 UA + Referer）再试一次：
+     * 反爬通常看 UA/Referer 组合，换一次大多数能过。
+     */
+    private suspend fun fetch(url: String, browser: Boolean): ByteArray {
+        if (!browser) return cms.rawBytes(url)
+        val first = cms.rawBytes(url, BROWSER_HEADERS)
+        if (magicOf(first) != MIME_IMAGE) return first
+        val retry = runCatching { cms.rawBytes(url, BROWSER_HEADERS_ALT) }.getOrNull()
+        return if (retry != null && retry.isNotEmpty() && magicOf(retry) != MIME_IMAGE) retry else first
+    }
+
+    private fun describe(t: Throwable): String {
+        var current: Throwable = t
+        while (current.cause != null) current = current.cause!!
+        val message = current.message?.take(120)
+        return if (message.isNullOrBlank()) current.javaClass.simpleName
+        else "${current.javaClass.simpleName}: $message"
     }
 
     /** 判断 type 3 的 spider 包能不能跑：加固包（.so/.guard）当前版本无解，明文 dex 可接。 */
@@ -163,9 +198,9 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
         }
         when {
             names.any { it.endsWith(".so") } || names.any { it.endsWith(".guard") } ->
-                "spider 是加固包（native 加密），当前版本无法运行"
+                "包内有 .so/.guard：加固包自带 native 解密，运行桥可直接加载"
             names.any { it.endsWith(".dex") } || names.any { it.endsWith(".class") } ->
-                "spider 是明文代码包，但当前版本尚未实现 Java Spider 运行桥接"
+                "包内是明文代码，运行桥直接加载"
             else -> "spider 包结构未知"
         }
     }.getOrElse { "spider 探测失败：${it.message}" }
@@ -282,7 +317,25 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
         const val MAX_JAR_BYTES = 16 * 1024 * 1024
         const val BROWSER_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-        val UA_HEADER = mapOf("User-Agent" to BROWSER_UA)
+        val BROWSER_HEADERS = mapOf(
+            "User-Agent" to BROWSER_UA,
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language" to "zh-CN,zh;q=0.9,en;q=0.8",
+            "Cache-Control" to "no-cache",
+            "Pragma" to "no-cache",
+            "Upgrade-Insecure-Requests" to "1",
+            "Sec-Fetch-Dest" to "document",
+            "Sec-Fetch-Mode" to "navigate",
+            "Sec-Fetch-Site" to "none",
+            "Sec-Fetch-User" to "?1"
+        )
+        val BROWSER_HEADERS_ALT = mapOf(
+            "User-Agent" to
+                "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.2 Safari/605.1.15",
+            "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language" to "zh-CN,zh-Hans;q=0.9",
+            "Referer" to "https://www.baidu.com/"
+        )
 
         val CLIPBOARD = Regex("""(?i)data-clipboard-text\s*=\s*["']([^"']+)["']""")
         val COPY_CALL = Regex("""(?i)(?:copy|copyText|clipboard\.writeText)\s*\(\s*["']([^"']+)["']\s*\)""")

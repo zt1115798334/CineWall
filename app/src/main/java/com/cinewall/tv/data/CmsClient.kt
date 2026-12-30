@@ -4,6 +4,7 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -11,6 +12,7 @@ import org.w3c.dom.Element
 import org.xml.sax.InputSource
 import java.io.IOException
 import java.io.StringReader
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -32,6 +34,17 @@ class CmsClient {
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
+        // 盒子的系统 DNS 常常解不了 .cf / .com 这类域名（公网直连却没问题），
+        // 系统解析失败时退到公共 DNS（UDP 223.5.5.5 等），不要直接把"解析失败"甩给用户。
+        .dns(object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                val system = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrNull()
+                if (!system.isNullOrEmpty()) return system
+                val pub = PubDns.lookup(hostname)
+                if (pub.isNotEmpty()) return pub
+                return Dns.SYSTEM.lookup(hostname)
+            }
+        })
         .build()
 
     /** 拉取任意地址（用于配置/多仓），不带采集语义。 */
