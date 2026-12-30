@@ -101,6 +101,8 @@ python -m http.server 8899 --bind 0.0.0.0 --directory tools\spiderlab-plain\out
 
 > 官方 `android-emulator-container-scripts`（Docker 容器化模拟器）在本项目环境下不可用：它要求 Linux + `/dev/kvm`，并明确不支持 Windows/macOS 的 Docker Desktop 做 KVM 加速。这里走 SDK 原生模拟器（WHPX 加速），功能等价、少一层容器。
 
+> 另一个坑：这台机器上跑久了的 AVD，`screencap` 会把旧的帧合成残留一起截下来（影视墙、详情页、设置页三屏拼在一张图里）。`swiftshader_indirect`、`host`、`guest` 三种 GPU 模式、`-no-window` 与带窗口都复现过。判断界面是否正常以 `uiautomator dump` 的文本层级为准，必要时 `-wipe-data` 重建 AVD 再抓图。
+
 ## 构建
 
 要求：JDK 17+，Android SDK（platform 34、build-tools 34.0.0）。
