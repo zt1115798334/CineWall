@@ -67,6 +67,24 @@
 3. 播放解析接口（pars）：非直链源需要 jx 解析
 4. 图片层 Coil 显式磁盘缓存上限 + Referer 兜底（未配增强服务、直连防盗链站时仍可能 403）
 
+## 模拟器验证（没有真机时）
+
+SDK 侧的模拟器已经装好，AVD 名 `cinewall`（android-34 / google_apis / x86_64，`hw.ramSize=1024M`，无 SD 卡）：
+
+```powershell
+powershell -File tools\emu-selfcheck.ps1            # 起模拟器 → 装 APK → 截图 → 收 logcat
+powershell -File tools\emu-selfcheck.ps1 -Apk dist\CineWall-0.8.1-debug.apk
+```
+
+脚本会先检查资源再动手，因为 Windows 上的模拟器有两条硬约束：
+
+- **提交内存余量必须 ≥ 2560MB**（`CommitLimit - Committed`，与 `-Memory` 无关）。不足时脚本打印差额并以退出码 2 结束，不会硬启把机器拖死。释放办法：关一个 JetBrains IDE（IDEA 约 2GB）、`wsl --shutdown`（vmmemWSL 约 3GB）、或加大页面文件。
+- **物理内存也要留得住 qemu**。实测宿主只剩几百 MB 时，模拟器能通过门槛启动，但开机途中 qemu 会 `ERROR: failed to allocate 67584 bytes` 直接崩掉。
+
+局限要认清：x86_64 镜像里没有 ARM 的 `wexguard_v*.so`，spider 那一段在模拟器上必然停在 ABI 不匹配（设置页显示 ✗）。模拟器能验证安装、启动、配置页、影视墙/分类/搜索的布局与交互、分辨率适配；**验证 spider 必须用 ARM 盒子或其他 ARM 设备**（`adb connect <ip>` 即可）。
+
+> 官方 `android-emulator-container-scripts`（Docker 容器化模拟器）在本项目环境下不可用：它要求 Linux + `/dev/kvm`，并明确不支持 Windows/macOS 的 Docker Desktop 做 KVM 加速。这里走 SDK 原生模拟器（WHPX 加速），功能等价、少一层容器。
+
 ## 构建
 
 要求：JDK 17+，Android SDK（platform 34、build-tools 34.0.0）。
