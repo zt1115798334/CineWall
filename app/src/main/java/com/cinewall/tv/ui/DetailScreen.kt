@@ -14,6 +14,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -125,64 +127,46 @@ fun DetailScreen(state: AppState) {
         runCatching { primaryFocus.requestFocus() }
     }
 
-    Box(Modifier.fillMaxSize().background(Bg)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Bg)) {
+        // 大屏（平板/电视）把信息块整体往下压一截，让上方留出"纯画面"，
+        // 这是 Netflix 详情页最关键的构图：先给画面，再给字。手机横屏 360dp 高，压下去会挤掉选集，所以不压。
+        val heroGap = if (Ui.compact || maxHeight < 520.dp) 0.dp else (maxHeight * 0.24f)
         // ---------------------------------------------------------------- 背景
-        if (hasBackdrop) {
-            AsyncImage(
-                model = vod.backdrop,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = zoom
-                        scaleY = zoom
-                    }
-                    .blur(24.dp)
-                    .alpha(0.55f * bgAlpha)
-            )
-        } else {
-            // 竖版海报：淡成一团没有意义，压成氛围底 + 右侧立一张清晰海报
-            AsyncImage(
-                model = vod.pic,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = zoom
-                        scaleY = zoom
-                    }
-                    .blur(10.dp)
-                    .alpha(0.32f * bgAlpha)
-            )
-            AsyncImage(
-                model = vod.pic,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = if (Ui.compact) 18.dp else 56.dp)
-                    .width(Ui.rightPoster)
-                    .aspectRatio(2f / 3f)
-                    .graphicsLayer { alpha = 0.92f * bgAlpha }
-                    .clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(16.dp))
-            )
-        }
+        // 有横版剧照就铺剧照；没有（内置源大多只有竖版海报）就**把海报铺满整屏再重模糊**。
+        // 早期做法是"海报留右侧、左边压暗放信息"——结果是右半屏空着、像资料页。
+        // 现在整屏都是一张图，靠遮罩把文字区压下去，才接近 Netflix 那种"画面托着文字"的观感。
+        AsyncImage(
+            model = vod.backdrop.ifBlank { vod.pic },
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = zoom
+                    scaleY = zoom
+                }
+                .blur(if (hasBackdrop) 20.dp else 14.dp)
+                .alpha((if (hasBackdrop) 0.72f else 0.92f) * bgAlpha)
+        )
 
         // ------------------------------------------------------------ 遮罩两层
+        // 纵向：顶部微暗 → 中部留亮（让画面透出来）→ 底部彻底入黑，文字区才压得住
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    listOf(Color(0xCC000000), Bg.copy(alpha = 0.92f), Bg)
+                    colorStops = arrayOf(
+                        0.00f to Color(0xB3000000),
+                        0.45f to Color(0x59101014),
+                        1.00f to Bg
+                    )
                 )
             )
         )
+        // 横向：左侧更黑，保证标题和简介的对比度
         Box(
             Modifier.fillMaxSize().background(
                 Brush.horizontalGradient(
-                    listOf(Color(0xC8000000), Color(0x66000000), Color(0x00000000))
+                    listOf(Color(0xCC000000), Color(0x66000000), Color(0x1A000000))
                 )
             )
         )
@@ -191,82 +175,104 @@ fun DetailScreen(state: AppState) {
         Column(
             Modifier
                 .fillMaxHeight()
+                // 大屏限一下文案宽度，否则 2200px 的屏幕上简介会拉成一整行、读不动
+                .widthIn(max = 760.dp)
                 // 手机横屏只有 360dp 高，简介 + 收藏 + 线路 + 选集必然超出一屏，必须可滚（电视上一屏放得下，滚也不影响）
                 .verticalScroll(rememberScrollState())
-                // 用绝对边距而不是百分比：无剧照时右侧立着 300dp 海报（右缘 56dp），
-                // 信息区让出 360dp 就永远不压图，且与屏幕宽窄无关。
+                // 用绝对边距而不是百分比；整屏都是背景图，所以右边不再给海报留位置
                 .padding(
                     start = Ui.detailPadX, top = Ui.detailPadY, bottom = Ui.detailPadY,
-                    end = if (hasBackdrop) Ui.detailPadX else Ui.rightReserve
+                    end = Ui.detailPadX
                 )
                 .graphicsLayer {
                     alpha = contentAlpha
                     translationY = contentRise
                 }
         ) {
-            Row(Modifier.fillMaxWidth()) {
-                AsyncImage(
-                    model = vod.pic,
-                    contentDescription = vod.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .width(Ui.detailPoster)
-                        .aspectRatio(2f / 3f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(CardBg)
-                )
-                Spacer(Modifier.width(if (Ui.compact) 14.dp else 28.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = vod.name,
-                        color = TextMain,
-                        fontSize = Ui.detailTitle,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    val meta = listOfNotNull(
-                        vod.year.takeIf { it.isNotBlank() },
-                        vod.area.takeIf { it.isNotBlank() },
-                        vod.typeName.takeIf { it.isNotBlank() },
-                        vod.score.takeIf { it.isNotBlank() }?.let { "评分 $it" }
-                    ).joinToString("  ·  ")
-                    if (meta.isNotBlank()) {
-                        Text(meta, color = Gold, fontSize = 14.sp)
-                        Spacer(Modifier.height(8.dp))
-                    }
-                    if (vod.actor.isNotBlank()) {
-                        Text(
-                            text = "主演：${vod.actor}",
-                            color = TextDim,
-                            fontSize = 13.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(8.dp))
-                    }
-                    Text(
-                        text = vod.content.ifBlank { "暂无简介" },
-                        color = Color(0xFFC2C2CC),
-                        fontSize = 13.sp,
-                        lineHeight = 21.sp,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis
-                    )
+            // Netflix 那一套阅读顺序：标题 → 元信息一行 → 主操作（播放为主）→ 辅料（海报/简介）
+            if (heroGap > 0.dp) Spacer(Modifier.height(heroGap))
+            Text(
+                text = vod.name,
+                color = TextMain,
+                fontSize = Ui.detailTitle,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                lineHeight = (Ui.detailTitle.value * 1.2f).sp
+            )
 
-                    Spacer(Modifier.height(14.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Pill(
-                            if (isFavorite) "★ 已收藏" else "☆ 收藏",
-                            modifier = if (lines.isEmpty()) Modifier.focusRequester(primaryFocus)
-                            else Modifier
-                        ) { state.toggleFavorite(vod, site) }
-                        if (resumeEntry != null) {
-                            Pill("▶ 继续 ${resumeEntry.progressText()}") { state.resume(resumeEntry) }
-                        }
+            val metaParts = listOfNotNull(
+                vod.year.takeIf { it.isNotBlank() },
+                vod.area.takeIf { it.isNotBlank() },
+                vod.typeName.takeIf { it.isNotBlank() },
+                vod.score.takeIf { it.isNotBlank() }?.let { "评分 $it" },
+                selectedLine?.episodes?.takeIf { it.isNotEmpty() }?.let { "${it.size} 集" }
+            )
+            if (metaParts.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = metaParts.joinToString("   ·   "),
+                    color = Gold,
+                    fontSize = 14.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(Modifier.height(18.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                // 主按钮：直接播第一集（有历史记录时优先续播）
+                val playLabel = resumeEntry?.let { "▶ 继续观看" }
+                    ?: selectedLine?.episodes?.firstOrNull()?.let { "▶ 播放 ${it.name}" }
+                    ?: "▶ 播放"
+                PlayButton(
+                    text = playLabel,
+                    modifier = if (lines.isNotEmpty()) Modifier.focusRequester(primaryFocus) else Modifier
+                ) {
+                    val line = selectedLine ?: return@PlayButton
+                    if (resumeEntry != null) {
+                        state.resume(resumeEntry)
+                    } else {
+                        val first = line.episodes.firstOrNull() ?: return@PlayButton
+                        state.play(vod, site, line, lines.indexOf(line), first, 0)
                     }
                 }
+                if (resumeEntry != null && selectedLine?.episodes?.isNotEmpty() == true) {
+                    Pill("⏮ 从头播放") {
+                        val first = selectedLine.episodes.first()
+                        state.play(vod, site, selectedLine, lines.indexOf(selectedLine), first, 0)
+                    }
+                }
+                Pill(
+                    if (isFavorite) "★ 已收藏" else "☆ 收藏",
+                    modifier = if (lines.isEmpty()) Modifier.focusRequester(primaryFocus) else Modifier
+                ) { state.toggleFavorite(vod, site) }
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            // 不再把竖版海报再摆一次——背景已经就是这张图，重复摆放会让页面回到"资料页"的观感。
+            // 只留人看得懂的信息：主演一行 + 简介几行。
+            Column(Modifier.fillMaxWidth()) {
+                if (vod.actor.isNotBlank()) {
+                    Text(
+                        text = "主演  ${vod.actor}",
+                        color = TextDim,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+                Text(
+                    text = vod.content.ifBlank { "暂无简介" },
+                    color = Color(0xFFC6C6D0),
+                    fontSize = 13.sp,
+                    lineHeight = 21.sp,
+                    maxLines = if (Ui.compact) 3 else 6,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             Spacer(Modifier.height(22.dp))
@@ -278,18 +284,26 @@ fun DetailScreen(state: AppState) {
                     fontSize = 14.sp
                 )
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    lines.forEachIndexed { index, line ->
-                        LineChip(
-                            text = line.name,
-                            selected = index == lineIndex,
-                            modifier = if (index == 0 && !useEpisodeFocus) {
-                                Modifier.focusRequester(primaryFocus)
-                            } else Modifier
-                        ) { lineIndex = index }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (selectedLine.episodes.isEmpty()) "线路" else "选集",
+                        color = TextDim,
+                        fontSize = 12.sp
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        lines.forEachIndexed { index, line ->
+                            LineChip(
+                                text = line.name,
+                                selected = index == lineIndex,
+                                modifier = if (index == 0 && !useEpisodeFocus) {
+                                    Modifier.focusRequester(primaryFocus)
+                                } else Modifier
+                            ) { lineIndex = index }
+                        }
                     }
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
                 LazyRow(
                     contentPadding = PaddingValues(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -307,6 +321,29 @@ fun DetailScreen(state: AppState) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PlayButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    // 主操作按钮：Netflix 那种"白色/金色实心、比次要操作大一档"的存在感
+    Box(
+        modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (focused) Color(0xFFF6DA92) else Gold)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 22.dp, vertical = 11.dp)
+    ) {
+        Text(
+            text = text,
+            color = Color(0xFF17130E),
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
