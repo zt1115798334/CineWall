@@ -64,4 +64,41 @@ object Aggregator {
         }
         return groups.map { it.toList() }
     }
+
+    /**
+     * 影视墙置顶的「聚合」行：把各源货架上的片子按同名合并成一张卡，卡上带源数量。
+     *
+     * 为什么不在原来的分行里就地合并：行标题是站点名，把 B 站的卡并到 A 站那行下面会张冠李戴。
+     * 所以聚合单独成行放到最上面，下面照样保留各源自己的货架，两种看法并存。
+     */
+    fun aggregateRow(rows: List<WallRow>, limit: Int = 60): WallRow? {
+        if (rows.size < 2) return null
+        val groups = LinkedHashMap<String, MutableList<SourcedVod>>()
+        rows.forEach { row ->
+            row.items.forEach { vod ->
+                val key = nameKey(vod.name)
+                if (key.isEmpty()) return@forEach
+                groups.getOrPut(key) { mutableListOf() }.add(SourcedVod(vod, row.site))
+            }
+        }
+        if (groups.size < 2) return null
+
+        val items = groups.values.map { group ->
+            // 取第一条做门面；多源时把有几源、哪几个源带上，卡片角标要用
+            val head = group.first()
+            val sites = group.map { it.site.name }.distinct()
+            head.vod.copy(
+                sourceCount = sites.size,
+                sourceNames = if (sites.size > 1) sites.joinToString("、") else "",
+                sourceKeys = group.map { it.site.key }.distinct()
+            )
+        }.sortedWith(compareByDescending<Vod> { it.sourceCount }.thenByDescending { it.score.toDoubleOrNull() ?: 0.0 })
+
+        return WallRow(
+            title = "聚合 · ${items.size} 部片（跨站同名合并）",
+            site = rows.first().site,
+            items = items.take(limit),
+            aggregate = true
+        )
+    }
 }

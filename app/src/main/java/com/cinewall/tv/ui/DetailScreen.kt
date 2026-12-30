@@ -259,37 +259,75 @@ fun DetailScreen(state: AppState) {
 
             Spacer(Modifier.height(20.dp))
 
-            // 不再把竖版海报再摆一次——背景已经就是这张图，重复摆放会让页面回到"资料页"的观感。
-            // 只留人看得懂的信息：主演一行 + 简介几行。
-            Column(Modifier.fillMaxWidth()) {
-                if (vod.actor.isNotBlank()) {
+            // 背景那张是糊过的剧照/海报，**片子本身得有一张能看清的图**：
+            // 左边竖版海报（清晰、带描边），右边主演 + 简介。这也正是影视仓详情页的读图顺序。
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (vod.pic.isNotBlank()) {
+                    AsyncImage(
+                        model = vod.pic,
+                        contentDescription = vod.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(Ui.detailPoster)
+                            .aspectRatio(2f / 3f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp))
+                    )
+                }
+                Column(Modifier.weight(1f)) {
+                    // 现在是哪个源在放，也得写在明面上（聚合后同一部片可能来自不同站）
                     Text(
-                        text = "主演  ${vod.actor}",
-                        color = TextDim,
-                        fontSize = 12.sp,
+                        text = site.name + if (site.isSpider) "  ·  SPIDER" else "  ·  HTTP",
+                        color = Gold.copy(alpha = 0.85f),
+                        fontSize = 11.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (vod.actor.isNotBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "主演  ${vod.actor}",
+                            color = TextDim,
+                            fontSize = 12.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = vod.content.ifBlank { "暂无简介" },
+                        color = Color(0xFFC6C6D0),
+                        fontSize = 13.sp,
+                        lineHeight = 21.sp,
+                        maxLines = if (Ui.compact) 3 else 6,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Text(
-                    text = vod.content.ifBlank { "暂无简介" },
-                    color = Color(0xFFC6C6D0),
-                    fontSize = 13.sp,
-                    lineHeight = 21.sp,
-                    maxLines = if (Ui.compact) 3 else 6,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
 
             Spacer(Modifier.height(22.dp))
 
             if (selectedLine == null) {
-                Text(
-                    text = if (state.detailLoading) "正在拉取播放地址…" else "该条目没有可用播放线路",
-                    color = TextDim,
-                    fontSize = 14.sp
-                )
+                // 一条线路都没有时给个出口：这个源解析不出来，换一个源往往就有了。
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = if (state.detailLoading) "正在拉取播放地址…" else "该源没有可用播放线路",
+                        color = TextDim,
+                        fontSize = 14.sp
+                    )
+                    if (!state.detailLoading && state.sourcesAvailable()) {
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = "‹ 换个源试试",
+                            color = Gold,
+                            fontSize = 14.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { state.backToSources() }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(

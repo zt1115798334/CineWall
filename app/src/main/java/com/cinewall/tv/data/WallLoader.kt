@@ -4,7 +4,9 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -25,16 +27,25 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
 
     companion object {
         /** HTTP CMS 单站超时。 */
-        private const val HTTP_TIMEOUT_MS = 25_000L
+        private const val HTTP_TIMEOUT_MS = 15_000L
 
-        /** spider 单站超时：加固包首帧要解包并 load 一个 .so，比 HTTP 慢得多。 */
-        private const val SPIDER_TIMEOUT_MS = 45_000L
+        /**
+         * spider 单站超时。实测正常站 0.1–4s，烂站 55–80s。
+         * 9s 砍掉：spider 内部是阻塞调用，超时只是不再等它，被砍的站在分类页/搜索里仍可用。
+         */
+        private const val SPIDER_TIMEOUT_MS = 9_000L
+
+        /** 够 4 行后最多再等这么久就收尾，别让一两个烂站拖住整面墙。 */
+        private const val GRACE_MS = 10_000L
+
+        /** spider 的 ext 兜底（当 HTTP 站再取一次）给的时间，比主超时更短。 */
+        private const val FALLBACK_TIMEOUT_MS = 8_000L
 
         /** 参与影视墙的 spider 站上限（用户从饭太硬里挑的站通常在头几个）。 */
-        private const val SPIDER_LIMIT = 8
+        private const val SPIDER_LIMIT = 12
 
-        /** 一批里同时跑几个 spider 站。 */
-        private const val SPIDER_BATCH = 4
+        /** 一批里同时跑几个 spider 站：平板 CPU 弱，6 个一批比 12 个全开更快出结果。 */
+        private const val SPIDER_BATCH = 6
 
         /**
          * 走完整首页、负责提供分类 chip 的 spider 站数量。
@@ -44,23 +55,51 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
         private const val TAG = "WallLoader"
     }
 
-    suspend fun build(sites: List<TvSite>, perRow: Int = 18): WallBuild = coroutineScope {
+    /**
+     * @param onRow 每出来一行就回调一次，墙可以边加载边铺（首屏感知时间从「最慢那个站」
+     *              降到「最快那个站」）。回调在调用者线程，UI 侧自行切主线程。
+     */
+    suspend fun build(
+        sites: List<TvSite>,
+        perRow: Int = 18,
+        onRow: ((WallRow, Map<String, List<VodClass>>) -> Unit)? = null
+    ): WallBuild = coroutineScope {
         val http = sites.filter { !it.isSpider }
         val spiders = sites.filter { it.isSpider }.take(SPIDER_LIMIT)
 
-        // HTTP 站点彼此独立、单次请求轻，直接全并发。
-        val httpProbes = http.map { site -> async(Dispatchers.IO) { probe(site, perRow) } }.awaitAll()
-
-        // spider 站点分批推进，批内并发。
-        // 头 [SPIDER_CLASS_CARRIER] 个站点走完整首页：影视墙旁边那排分类 chip 需要它们的分类表，
-        // 否则首页推荐这条轻路径只带 list，分类页会变空。
-        val spiderProbes = spiders.withIndex().chunked(SPIDER_BATCH).flatMap { batch ->
-            batch.map { (index, site) ->
-                async(Dispatchers.IO) { probe(site, perRow, wantClasses = index < SPIDER_CLASS_CARRIER) }
-            }.awaitAll()
+        // 谁先回来谁先上墙：所有站同时发车，结果统一塞进 channel，
+        // 主循环收到一条就回调一条 —— 首屏感知时间等于「最快那个站」而不是「最慢那个站」。
+        val out = Channel<Probe>(Channel.UNLIMITED)
+        http.forEach { site ->
+            launch(Dispatchers.IO) { out.send(probe(site, perRow)) }
+        }
+        // spider 仍要分批：同时 init 12 个加固包会互相抢 CPU，分批反而更快出结果
+        spiders.withIndex().chunked(SPIDER_BATCH).forEach { batch ->
+            launch(Dispatchers.IO) {
+                val batchProbes = batch
+                    .map { (index, site) ->
+                        async(Dispatchers.IO) { probe(site, perRow, wantClasses = index < SPIDER_CLASS_CARRIER) }
+                    }
+                    .awaitAll()
+                batchProbes.forEach { out.send(it) }
+            }
         }
 
-        val results = httpProbes + spiderProbes
+        val expected = http.size + spiders.size
+        val results = ArrayList<Probe>(expected)
+        // 主循环不等「全部站都回来」：spider 的 JVM 阻塞调用没法被协程真正取消，
+        // 一两个卡死的源就能把整面墙拖到两分钟之后。够 4 行之后只再等 [GRACE_MS]，
+        // 剩下的站随后再回来也不会补上墙（下轮刷新会带上），但首屏能立刻可用。
+        var got = 0
+        while (got < expected) {
+            val wait = if (got >= 4) GRACE_MS else SPIDER_TIMEOUT_MS * 3
+            val probe = withTimeoutOrNull(wait) { out.receive() } ?: break
+            got++
+            results += probe
+            probe.row?.let { row -> onRow?.invoke(row, mapOf(probe.site.key to probe.classes)) }
+        }
+        out.close()
+
         val classes = LinkedHashMap<String, List<VodClass>>()
         results.forEach { probe ->
             if (probe.classes.isNotEmpty()) classes[probe.site.key] = probe.classes
@@ -129,7 +168,7 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
             if (api != null) {
                 val viaExt = site.copy(api = api, spiderApi = "", type = 1)
                 val fallback = runCatching {
-                    withTimeoutOrNull(HTTP_TIMEOUT_MS) { cms.home(viaExt) }
+                    withTimeoutOrNull(FALLBACK_TIMEOUT_MS) { cms.home(viaExt) }
                 }.getOrNull()
                 if (fallback != null && (fallback.list.isNotEmpty() || fallback.classes.isNotEmpty())) {
                     SpiderRuntime.markFallback(site.key, api, fallback.list.size)

@@ -38,7 +38,19 @@ data class Vod(
     val playFrom: String = "",
     val playUrl: String = "",
     val typeName: String = "",
-    val score: String = ""
+    val score: String = "",
+    /**
+     * 聚合后的源数量（1 = 只有一个站有，0 = 未聚合）。
+     * 置顶聚合行靠它在卡片角上标「3 源」，用户一眼知道这部片在几个站能看。
+     */
+    val sourceCount: Int = 0,
+    /** 聚合里各源站点名，顿号连接（卡片展开/调试用，小于 2 个源时为空）。 */
+    val sourceNames: String = "",
+    /**
+     * 聚合时记下「哪些站的货架上有这部片」。点进聚合卡时先用它把源列表摆满，
+     * 不依赖各站的 search 接口（很多 spider 站 search 是空的），也不会先空一会儿再长出来。
+     */
+    val sourceKeys: List<String> = emptyList()
 )
 
 data class CmsPage(
@@ -52,7 +64,9 @@ data class CmsPage(
 data class WallRow(
     val title: String,
     val site: TvSite,
-    val items: List<Vod>
+    val items: List<Vod>,
+    /** 置顶的「聚合」行：跨站同名合并过，卡片上的 sourceCount 才有意义。 */
+    val aggregate: Boolean = false
 )
 
 /** 跨站搜索/聚合后的条目：必须记住它来自哪个站点，详情与播放都要用。 */

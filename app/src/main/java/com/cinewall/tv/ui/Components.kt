@@ -68,6 +68,20 @@ fun PosterCard(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+            // 聚合行专用角标：这个片子有几个站能看。少于两源不标（标「1 源」是废话）
+            if (vod.sourceCount > 1) {
+                Text(
+                    text = "${vod.sourceCount} 源",
+                    color = Color(0xFF1A1206),
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .background(Gold.copy(alpha = 0.92f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+            }
             if (vod.remarks.isNotBlank()) {
                 Text(
                     text = vod.remarks,

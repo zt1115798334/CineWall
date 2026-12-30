@@ -2,6 +2,10 @@ package com.cinewall.tv.data
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.zip.ZipInputStream
 
@@ -80,19 +84,41 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
         var note = first.note
 
         // 顶层是网页 → 当导航页处理：把它列出的接口逐个试一遍
+        // 并发试：导航页常挂十几个入口，串行每个都要握手 + 探测 spider 包，
+        // 一个来回 2–3s 就把首屏拖到半分钟，并发后总耗时≈最慢那一个。
         val page = first.html
         if (out.isEmpty() && !page.isNullOrBlank()) {
-            val links = extractLinks(page, trimmed)
-            for (link in links.take(MAX_LINKS)) {
-                val tmp = LinkedHashMap<String, TvSite>()
-                val r = ingest(link, tmp, proxies, spiderSources, 1)
-                out.putAll(tmp)
+            val links = extractLinks(page, trimmed).take(MAX_LINKS)
+            data class Hit(
+                val index: Int,
+                val link: String,
+                val sites: Map<String, TvSite>,
+                val imgProxies: List<ImgProxy>,
+                val spiders: Map<String, SpiderSource>,
+                val r: Ingest
+            )
+            val hits = coroutineScope {
+                links.mapIndexed { index, link ->
+                    async(Dispatchers.IO) {
+                        val tmp = LinkedHashMap<String, TvSite>()
+                        val tmpProxies = mutableListOf<ImgProxy>()
+                        val tmpSpiders = LinkedHashMap<String, SpiderSource>()
+                        val r = ingest(link, tmp, tmpProxies, tmpSpiders, 1)
+                        Hit(index, link, tmp, tmpProxies, tmpSpiders, r)
+                    }
+                }.awaitAll()
+            }.sortedBy { it.index }
+
+            hits.forEach { hit ->
+                out.putAll(hit.sites)
+                proxies += hit.imgProxies
+                spiderSources.putAll(hit.spiders)
                 candidates += ConfigCandidate(
-                    url = link,
-                    sites = r.sites,
-                    ok = r.sites > 0 || r.spiders > 0,
-                    note = r.note,
-                    spiders = r.spiders
+                    url = hit.link,
+                    sites = hit.r.sites,
+                    ok = hit.r.sites > 0 || hit.r.spiders > 0,
+                    note = hit.r.note,
+                    spiders = hit.r.spiders
                 )
             }
             note = if (out.isEmpty() && candidates.none { it.spiders > 0 }) {

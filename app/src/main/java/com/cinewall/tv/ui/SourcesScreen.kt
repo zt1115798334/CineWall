@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -253,8 +254,26 @@ private fun SourceRow(
             text = "${index + 1}",
             color = if (focused) Gold else TextDim,
             fontSize = 13.sp,
-            modifier = Modifier.padding(end = 12.dp)
+            modifier = Modifier.padding(end = 10.dp)
         )
+        // 源自己的封面：每个站给的图不一样（尺寸、水印、清晰度），有图才分得清谁是谁
+        Box(
+            Modifier
+                .width(38.dp)
+                .aspectRatio(2f / 3f)
+                .clip(RoundedCornerShape(5.dp))
+                .background(Color(0xFF101014))
+        ) {
+            if (item.vod.pic.isNotBlank()) {
+                AsyncImage(
+                    model = item.vod.pic,
+                    contentDescription = item.vod.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
