@@ -80,6 +80,9 @@ class CmsClient {
         }
 
     suspend fun page(site: TvSite, params: Map<String, String>): CmsPage {
+        // type 3：不去拼 HTTP 查询串，直接把这一页交给在 App 内运行的 spider。
+        // spider 返回的 JSON 与 type 1 完全同构（class/list/page/pagecount），因此复用同一套解析。
+        if (site.isSpider) return parseJson(SpiderRuntime.page(site, params))
         val text = request(site, params)
         return if (site.type == 0) parseXml(text) else parseJson(text)
     }

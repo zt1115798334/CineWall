@@ -54,7 +54,8 @@ fun ConfigScreen(state: AppState) {
         Spacer(Modifier.height(8.dp))
         Text(
             "两处都可留空：只填资源接口 = 直连源站；只填增强服务 = 走 MediaFusion 的墙。\n" +
-                "资源接口支持 TVBox type 0（XML CMS）/ type 1（JSON CMS），多仓会自动展开，type 3 Java Spider 会单独识别并显示运行状态；未接入运行桥接的源不会伪装成可用站点。",
+                "资源接口支持 TVBox type 0（XML CMS）/ type 1（JSON CMS）/ type 3（Java Spider）；多仓会自动展开；" +
+                "spider 站点会下载包、校验 MD5、在 App 内运行并参与影视墙。",
             color = TextDim,
             fontSize = 13.sp
         )
@@ -150,8 +151,10 @@ fun ConfigScreen(state: AppState) {
 
         if (state.spiderSources.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))
+            val ran = state.spiderStatus.size
             Text(
-                "已识别 Java Spider（${state.spiderSources.size}，当前尚未执行）",
+                if (ran == 0) "已识别 Java Spider（${state.spiderSources.size}，尚未运行）"
+                else "已识别 Java Spider（${state.spiderSources.size}，已跑 $ran）",
                 color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold
             )
             Spacer(Modifier.height(6.dp))
@@ -163,15 +166,20 @@ fun ConfigScreen(state: AppState) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val outcome = state.spiderStatus["sp_${spider.key}"]
                 Text(
-                    text = when {
+                    text = outcome ?: when {
                         spider.spiderUrl.isBlank() -> "未提供 spider 包地址"
                         spider.md5.isNotBlank() -> "包：${spider.spiderUrl} · MD5 ${spider.md5}"
                         else -> "包：${spider.spiderUrl}"
                     },
-                    color = TextDim,
+                    color = when {
+                        outcome == null -> TextDim
+                        outcome.startsWith("✓") -> Color(0xFF9FB08A)
+                        else -> Color(0xFFB08A80)
+                    },
                     fontSize = 10.sp,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -179,7 +187,8 @@ fun ConfigScreen(state: AppState) {
                 Text("另有 ${state.spiderSources.size - 20} 个未展开", color = TextDim, fontSize = 11.sp)
             }
             Text(
-                "说明：当前版本只完成源描述保留；Java Spider 仍未加载执行。加固包不会尝试解密或绕过保护。",
+                "说明：spider 包按配置的 MD5 校验后加载，包内 Init.init 与站点 ext 都会传给它；" +
+                    "影视墙只会铺前 12 个 spider 站点（99 个全铺会拖死电视）。",
                 color = Color(0xFFE09A72),
                 fontSize = 11.sp
             )

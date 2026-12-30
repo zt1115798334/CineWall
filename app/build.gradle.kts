@@ -9,10 +9,10 @@ android {
 
     defaultConfig {
         applicationId = "com.cinewall.tv"
-        minSdk = 24
+        minSdk = 26
         targetSdk = 34
-        versionCode = 10
-        versionName = "0.7.0"
+        versionCode = 11
+        versionName = "0.8.0"
     }
 
     buildFeatures {
@@ -64,6 +64,12 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.6.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.10.1")
+    // CatVod 宿主 API（FongMi/CatVodSpider 的 catvod-api.jar，GPL-3.0 系谱）：
+    // type 3 的 spider 包按这套签名编译，宿主必须提供同名同签名的类，否则 DexClassLoader 里必然 NoClassDefFoundError。
+    implementation(files("libs/catvod-api.jar"))
+    implementation("com.orhanobut:logger:2.2.0")
+    implementation("androidx.preference:preference:1.2.1")
+    implementation("com.google.guava:guava:33.2.1-android")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
 
     implementation("androidx.media3:media3-exoplayer:1.3.1")

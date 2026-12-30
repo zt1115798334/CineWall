@@ -130,3 +130,33 @@ dexdump -f out/classes.dex | Select-String 'Class descriptor'
 - 导航页解析补充了复制按钮常见 `copy(...)` / `clipboard.writeText(...)` 静态调用提取。
 
 **明确边界：本轮没有实现 DexClassLoader 加载，也没有调用 Spider 方法。** 这不是 Java Spider 已经可用的版本。下一步必须先补齐 CineWall 自有的宿主 API 兼容层（`com.github.catvod.crawler.Spider`、网络接口和 JSON 结果契约），再通过未加固 Demo 包验证。远程 Spider 是第三方代码，正式执行前还应加入用户可见的来源信任/启用控制，并校验配置提供的 MD5。
+
+## 10. 2026-12-30：加固包的真实机制 + 运行桥落地
+
+### 10.1 反汇编结论（推翻此前“加固=不可跑”的判断）
+
+对饭太硬 `spider` 包（`classes.dex` 40,684 B）做 `dexdump -d` 后看清了结构：
+
+| 类 | 内容 | 含义 |
+| --- | --- | --- |
+| `com.github.catvod.spider.BaseSpiderGuard` | 每个方法只有 7 条指令：读私有字段 → `invoke-virtual` 到真正的 Spider → `return` | 它只是**转发壳** |
+| `BaseSpiderGuard.<init>` | `getClass().getName()` → `com.github.catvod.spider.Init.getSpider(String)` → 存进私有字段 | 真正的实现不在这个包里 |
+| `.../XxxGuard`（150 个） | 只有 `<init>()V`，`super` 是 `BaseSpiderGuard` | 每个站点一个空壳子类 |
+| `com.github.catvod.spider.Init.getSpider` | `DexNative.getSpider(loader(), name)`（native） | 从 native 解密出的代码里取实例 |
+| `Init.init(Context)` | `DexNative.getLoader(Context)`（native）→ 存成 `DexClassLoader` | 真正的 dex 由 native 返回的类加载器持有 |
+| `DexNative.<clinit>` | 清理 `cacheDir` 里 `.wexfnw*` → 按 `Build.CPU_ABI` 选 `wexguard_v8.so`(64 位) / `v7.so`(32 位) → 从**自己 jar 的 `assets/`** 读出 → 写到 `cacheDir` 随机文件名 → `NativeFile.prepareForLoad` → `System.load(绝对路径)` | **.so 由包自己落盘并加载，不需要宿主参与** |
+
+所以正确的结论是：这类包**不是“宿主要解密”**，而是包内的 `<clinit>` 自己 `System.load` 加固库、再由 `DexNative` 返回解密后的 `DexClassLoader`。宿主唯一要做的是：提供 `com.github.catvod.crawler.Spider` 及配套宿主 API，并**调用一次 `Init.init(Context)`**（TVBox 的 `JarLoader.invokeInit` 干的就是这件事）。这也解释了为什么它在影视仓/TVBox fork 里能跑，而“只识别不执行”的宿主里永远跑不起来。
+
+### 10.2 本轮实现（CineWall v0.8.0）
+
+- `data/SpiderRuntime.kt`：下载 jar（带 UA）→ 校验 `;md5;`（不符拒绝加载）→ `DexClassLoader` 缓存（99 个站点共用一个包）→ 反射 `Init.init(Context)` → `prepare(key)` → `init(Context, ext)`（失败退回 `init(Context)`）→ 把 home/category/detail/search 翻译成方法调用；失败原因压成一句话写进设置页。
+- `CmsClient.page()` 增加 spider 分支：不再拼 HTTP 查询串，直接把这一页交给 spider，返回 JSON 与 type 1 同构，复用同一套解析。
+- `AppState` 把 `spiderSources` 映射成 `TvSite(spiderApi, ext, jarUrl, jarMd5)` 参与影视墙（`SPIDER_WALL_MAX = 12`，99 个全铺会把电视拖死）。
+- 宿主 API 直接使用 `app/libs/catvod-api.jar`（FongMi/CatVodSpider），并从包中剔除 `utils/Decoder`（缺内部类 `Decoder$Content`）；`minSdk` 24→26（D8 对 `invokedynamic` 的限制）。
+
+### 10.3 仍然未知、只能在真机确认的部分
+
+1. `DexClassLoader` 是否能把 jar 内 `assets/wexguard_v8.so` 作为**资源**读出来（`ClassLoader.getResourceAsStream("assets/…")`）。这一步在电视上失败会直接报在设置页，原因会写明。
+2. 解密出来的真代码依赖宿主 API 的**具体版本**（`Net` / `OkHttp` / `Util` / `Crypto` / `Prefers` 等）。签名不合就是 `NoSuchMethodError`，只能按报错逐个补齐。
+3. ARM 32/64 位选择依据 `Build.CPU_ABI`，模拟器（x86）上没有对应 `.so`，必然失败——真机验证必须用电视盒子。

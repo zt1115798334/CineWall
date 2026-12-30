@@ -2,15 +2,15 @@
 
 面向电视（Android TV / 盒子）的影视聚合客户端：**用 TVBox 的采集接口，做海报墙的首屏体验**。
 
-- 配置任意 TVBox `type 0`（XML CMS）/ `type 1`（JSON CMS）接口，如「饭太硬」单仓或多仓 JSON；
+- 配置任意 TVBox `type 0`（XML CMS）/ `type 1`（JSON CMS）/ `type 3`（Java Spider）接口，如「饭太硬」单仓、多仓或导航页；
 - 首屏就是横向多行海报墙，遥控器焦点放大、沉浸式详情背景；
 - 详情页直接给线路与选集，点开即播（Media3 ExoPlayer）。
 
-## 当前版本（v0.7.0）已实现
+## 当前版本（v0.8.0）已实现
 
 | 能力 | 说明 |
 | --- | --- |
-| 资源接口配置 | 支持单仓 `{"sites":[...]}`、多仓 `{"urls":[...]}`（自动二次拉取展开），当前仅执行 type 0/1 |
+| 资源接口配置 | 支持单仓 `{"sites":[...]}`、多仓 `{"urls":[...]}`（自动二次拉取展开）、导航页 HTML；执行 type 0/1（HTTP CMS）与 type 3（Java Spider） |
 | 采集契约 | 首页 `GET api`（无参）、分类 `ac=detail&t&pg`、搜索 `wd&ac=detail&pg`、详情 `ac=detail&ids` |
 | 影视墙 | 每个站点并发取首页 → 一行海报；首页为空时回退到该站第一个分类 |
 | 分类页 | 站点胶囊进入分类浏览，分类胶囊切换，自适应网格（`GridCells.Adaptive(150.dp)`，960dp 上仍是 6 列）+ 滚动到底自动翻页（按去重增量判断是否到底） |
@@ -26,8 +26,12 @@
 | **海报缓存代理** | 自动读取增强服务 `config` 里的 `imgProxy`，把**远程**源站海报改走 `GET /api/v1/img?w=480&u=…`：源站抓一次→压到 480×720 存盘，之后局域网秒出；本机 `/artwork/` 海报与同域地址仍直连，不做无意义的二次跳转 |
 | 首启不打扰 | 打开 App 直接进影视墙空态（一句话 + 「打开设置」按钮并自动落焦点），不在首屏堆「两个地址」教程；两处地址只在「设置」页分组填写，顶栏入口已由「资源设置」收敛为「设置」 |
 | **导航页入口** | 可以把「导航页」当地址填（如 `http://www.饭太硬.cc/tv`）：用浏览器 UA 抓 HTML → 抽 `data-clipboard-text` / `href` / 裸 URL → 逐个试解析，能用的合并进墙，不能用的在设置页逐条列出结局（多少站 / 为什么不行） |
-| **加载诊断** | 按 magic 分清「返回图片（反爬占位）/ 返回 HTML（导航页）/ zip 包 / 加密配置 / 不是 JSON」；type 3 站点会独立保留 Java Spider 描述（类名、ext、包地址、MD5），设置页展示数量与状态；`.so` / `.guard` 加固包明确标记不支持，明文 `classes.dex` 也仅识别为候选，当前尚未执行 Java Spider || **手机横屏紧凑档** | 归一后宽度 < 760dp 自动切紧凑布局（`ui/Responsive.kt` 的 `Ui` 尺寸令牌）：页面边距 40→16dp、横向卡片 158→100dp、栅格最小列宽 150→92dp、页头 26→19sp、详情主标题 30→20sp、详情海报 196→108dp；配置页与详情页改为可滚动，360dp 高度不再裁掉底部按钮 |
-| **显示环境调试面板** | 「资源设置」页底部显示：像素分辨率、系统 dp、密度、字体缩放、归一系数、可用 dp、当前档位；并有「强制紧凑布局」开关（持久化到 SharedPreferences），可在电视上直接预演手机横屏那一档，不必换设备 || 分辨率适配 | 密度归一：部分 4K 盒子仍报 320dpi（dp 空间 1920×1080），`CineWallTheme` 按 dp 宽度把密度拉回 960dp 基准，720p/1080p/4K 视觉尺寸一致；系统栏走 edge-to-edge 隐藏；网格用 Adaptive、标题栏状态文字改 `weight + widthIn`，不再有固定 440/520dp 造成的窄屏裁切 |
+| **加载诊断** | 按 magic 分清「返回图片（反爬占位）/ 返回 HTML（导航页）/ zip 包 / 加密配置 / 不是 JSON」；type 3 站点会独立保留 Java Spider 描述（类名、ext、包地址、MD5），设置页展示数量与状态；`.so` / `.guard` 加固包明确标记不支持，明文 `classes.dex` 也仅识别为候选，执行由下面的 Java Spider 运行桥负责 |
+| **Java Spider 运行桥** | `type 3` 站点不再只是“已识别”：按 `spider` 字段下载 jar → 校验配置里的 `;md5;` → `DexClassLoader` 加载 → 反射调包内 `com.github.catvod.spider.Init.init(Context)` → new 出 `com.github.catvod.spider.<类名>`、传入站点 `ext` 初始化 → 把首页/分类/详情/搜索翻译成 spider 方法调用，返回的 JSON 复用 type 1 的解析。宿主 API 由 `app/libs/catvod-api.jar` 提供（与 spider 编译期签名一致，避免 `NoClassDefFoundError`） |
+| **spider 参与影视墙** | 识别到的 spider 站点进影视墙，最多铺前 12 个（一个接口常有 99 个站，全铺就是 99×18 张海报，电视扛不住）；设置页逐条显示结局：`✓ 已运行（首页，返回 N 字节）` 或 `✗ 卡在哪一步` |
+| **手机横屏紧凑档** | 归一后宽度 < 760dp 自动切紧凑布局（`ui/Responsive.kt` 的 `Ui` 尺寸令牌）：页面边距 40→16dp、横向卡片 158→100dp、栅格最小列宽 150→92dp、页头 26→19sp、详情主标题 30→20sp、详情海报 196→108dp；配置页与详情页改为可滚动，360dp 高度不再裁掉底部按钮 |
+| **显示环境调试面板** | 「资源设置」页底部显示：像素分辨率、系统 dp、密度、字体缩放、归一系数、可用 dp、当前档位；并有「强制紧凑布局」开关（持久化到 SharedPreferences），可在电视上直接预演手机横屏那一档，不必换设备 |
+| 分辨率适配 | 密度归一：部分 4K 盒子仍报 320dpi（dp 空间 1920×1080），`CineWallTheme` 按 dp 宽度把密度拉回 960dp 基准，720p/1080p/4K 视觉尺寸一致；系统栏走 edge-to-edge 隐藏；网格用 Adaptive、标题栏状态文字改 `weight + widthIn`，不再有固定 440/520dp 造成的窄屏裁切 |
 
 ## 分辨率与显示
 
@@ -48,9 +52,15 @@
 
 进度说明：历史记录保留**最近 100 条**，同一部片只留一条（按 `siteKey + vodId` 覆盖）；续播时若源站直链已过期，会提示回详情重新选线路。
 
+## 第三方组件与许可
+
+- `app/libs/catvod-api.jar`：来自 [FongMi/CatVodSpider](https://github.com/FongMi/CatVodSpider) 的 `app/libs/catvod-api.jar`（CatVod / TVBox 系谱，GPL-3.0）。它只提供 `com.github.catvod.*` 宿主 API，让按这套签名编译的 spider 包能在这里链接到同名类。**分发本项目须一并遵守该许可**；若要去掉它，就得自己复刻整套宿主 API（数千行量级，且签名稍有出入就是运行时 `NoSuchMethodError`）。
+- `CatVodSpider` 的示例 spider 包仅用于验证，不入库（`spiderlab/` 已在 `.gitignore`）。
+- `minSdk` 由 24 抬到 **26**（Android 8.0）：宿主 API 用了 `invokedynamic` 方法句柄，D8 只允许 min-api 26+；电视盒子基本都在 8.0 以上。
+
 ## 尚未实现（路线图）
 
-1. `type 3` Java Spider 运行桥接（配置描述已保留；待补齐宿主 API、MD5 校验、受信任来源启用控制与 `DexClassLoader` 执行）
+1. `type 3` spider **加固包兼容性**（运行桥已就位：jar+MD5+DexClassLoader+Init.init+ext；真实失败原因会在设置页逐条列出，例如某个包依赖宿主的特定 API 版本）
 2. 搜索分页（当前每站只取第 1 页）
 3. 播放解析接口（pars）：非直链源需要 jx 解析
 4. 图片层 Coil 显式磁盘缓存上限 + Referer 兜底（未配增强服务、直连防盗链站时仍可能 403）

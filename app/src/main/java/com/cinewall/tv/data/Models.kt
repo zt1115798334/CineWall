@@ -9,8 +9,17 @@ data class TvSite(
     val api: String,
     val type: Int = 1,
     val searchable: Boolean = true,
-    val header: Map<String, String> = emptyMap()
-)
+    val header: Map<String, String> = emptyMap(),
+    /** type 3 的 spider 类名（配置里 `api` 字段原值，例如 csp_NewDouBanGuard）。 */
+    val spiderApi: String = "",
+    /** 该站点的 ext（TVBox 里是字符串或对象，这里统一成 JSON 文本）。 */
+    val ext: String = "",
+    /** spider 包地址（去掉 `;md5;` 之后的部分）。 */
+    val jarUrl: String = "",
+    val jarMd5: String = ""
+) {
+    val isSpider: Boolean get() = spiderApi.isNotBlank()
+}
 
 data class VodClass(val typeId: String, val typeName: String)
 
