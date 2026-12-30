@@ -46,6 +46,21 @@ class CmsClient {
             }
         }
 
+    /**
+     * 拉字节。配置地址可能返回图片、jar、HTML，只有按 magic 判断才能给出准确诊断，
+     * 所以不能一律 `body.string()`（那会把 JPEG 解成乱码字符串）。
+     */
+    suspend fun rawBytes(url: String, header: Map<String, String> = emptyMap()): ByteArray =
+        withContext(Dispatchers.IO) {
+            val httpUrl = url.toHttpUrlOrNull() ?: throw IOException("地址无效：$url")
+            val builder = Request.Builder().url(httpUrl)
+            header.forEach { (k, v) -> builder.header(k, v) }
+            http.newCall(builder.build()).execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                resp.body?.bytes() ?: ByteArray(0)
+            }
+        }
+
     /** 按站点 header 与 base url 发采集请求。 */
     suspend fun request(site: TvSite, params: Map<String, String>): String =
         withContext(Dispatchers.IO) {

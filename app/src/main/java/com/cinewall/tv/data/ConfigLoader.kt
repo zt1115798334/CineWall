@@ -3,39 +3,99 @@ package com.cinewall.tv.data
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import java.util.zip.ZipInputStream
+
+/** 导航页里试过的一个入口，用于在设置页如实列出每个地址的结局。 */
+data class ConfigCandidate(val url: String, val sites: Int, val ok: Boolean, val note: String)
 
 /**
- * 解析 TVBox 配置。真实世界的饭太硬一类地址常见三种形态：
- *  1. 单仓：{"sites":[{...}]}
- *  2. 多仓：{"urls":[{"url":"https://.../xxx.json","name":"仓库名"}]}  → 需要二次拉取
- *  3. 两者混合：多仓里再套 sites
- * 只保留 type 0/1（HTTP CMS），type>=3 的 jar/JS 源本版本不支持，直接跳过。
- *
- * 顺带把顶层（或任一子仓里的）`imgProxy` 模板捞出来：MediaFusion 用它宣告海报代理，
- * 普通 CMS 配置没有这个键，`ImgProxy()` 为空即保持直连。
+ * 解析结果。除了站点，还要带回「为什么是这样」：
+ * 真实世界里同一句"加载失败"可能是网页、反爬图片、加固 jar、加密配置，用户必须看得见区别。
  */
 data class LoadedConfig(
     val sites: List<TvSite> = emptyList(),
-    val imgProxy: ImgProxy = ImgProxy()
+    val imgProxy: ImgProxy = ImgProxy(),
+    val note: String = "",
+    val candidates: List<ConfigCandidate> = emptyList()
 )
 
+/**
+ * 解析 TVBox 配置，支持四种入口形态：
+ *  1. 单仓 `{"sites":[...]}`；
+ *  2. 多仓 `{"urls":[...]}`（递归 depth ≤ 2 自动展开）；
+ *  3. **导航页**（HTML，如 `http://www.饭太硬.cc/tv`）：抽 `data-clipboard-text` / `href` / 裸 URL，
+ *     逐个试解析，能用的合并进墙、不能用的留档说明；
+ *  4. 反爬占位图 / 加密配置 / 加固 jar：识别 magic 后给出准确结论，而不是笼统的一句失败。
+ *
+ * 只保留 type 0/1（HTTP CMS）；type 3 会统计数量并探测它的 spider 包是「明文 jar」还是「加固包」。
+ */
 class ConfigLoader(private val cms: CmsClient = CmsClient()) {
+
+    private data class Ingest(val sites: Int, val html: String?, val note: String)
 
     suspend fun load(url: String): LoadedConfig {
         val out = LinkedHashMap<String, TvSite>()
         val proxies = mutableListOf<ImgProxy>()
-        collect(url, out, proxies, 0)
-        return LoadedConfig(out.values.toList(), proxies.firstOrNull { it.enabled } ?: ImgProxy())
+        val candidates = mutableListOf<ConfigCandidate>()
+        val trimmed = url.trim()
+
+        val first = ingest(trimmed, out, proxies, 0)
+        var note = first.note
+
+        // 顶层是网页 → 当导航页处理：把它列出的接口逐个试一遍
+        val page = first.html
+        if (out.isEmpty() && !page.isNullOrBlank()) {
+            val links = extractLinks(page, trimmed)
+            for (link in links.take(MAX_LINKS)) {
+                val tmp = LinkedHashMap<String, TvSite>()
+                val r = ingest(link, tmp, proxies, 1)
+                out.putAll(tmp)
+                candidates += ConfigCandidate(link, r.sites, r.sites > 0, r.note)
+            }
+            note = if (out.isEmpty()) {
+                "这是导航页：列出 ${candidates.size} 个入口，逐个试过都不可用"
+            } else {
+                "从导航页接入：${candidates.count { it.ok }} 个入口可用，共 ${out.size} 个站点"
+            }
+        }
+
+        return LoadedConfig(
+            sites = out.values.toList(),
+            imgProxy = proxies.firstOrNull { it.enabled } ?: ImgProxy(),
+            note = note,
+            candidates = candidates
+        )
     }
 
-    private suspend fun collect(url: String, out: MutableMap<String, TvSite>,
-                                proxies: MutableList<ImgProxy>, depth: Int) {
-        if (depth > 2) return
-        val text = runCatching { cms.raw(url) }.getOrNull() ?: return
-        val obj = runCatching { JsonParser.parseString(text) }.getOrNull()
-            ?.takeIf { it.isJsonObject }?.asJsonObject ?: return
+    private suspend fun ingest(
+        url: String,
+        out: MutableMap<String, TvSite>,
+        proxies: MutableList<ImgProxy>,
+        depth: Int
+    ): Ingest {
+        if (depth > 2) return Ingest(0, null, "层级过深")
 
-        parseSites(obj).forEach { out[it.key] = it }
+        // 顶层用浏览器 UA：饭太硬这类站点对 okhttp UA 直接回一张位图，
+        // 换 UA 才拿得到真正的导航页 HTML。
+        val header = if (depth == 0) UA_HEADER else emptyMap()
+        val bytes = runCatching { cms.rawBytes(url, header) }
+            .getOrElse { return Ingest(0, null, "请求失败：${it.message}") }
+        if (bytes.isEmpty()) return Ingest(0, null, "响应为空")
+
+        when (magicOf(bytes)) {
+            MIME_IMAGE -> return Ingest(0, null, "返回的是一张图片（站点反爬占位），不是配置")
+            MIME_ZIP -> return Ingest(0, null, "返回的是 jar/zip 包，不是配置")
+        }
+
+        val text = String(bytes, Charsets.UTF_8).trimStart('\uFEFF', ' ', '\r', '\n')
+        if (text.startsWith("<")) return Ingest(0, text, "返回的是网页")
+
+        val obj = runCatching { JsonParser.parseString(text) }.getOrNull()
+            ?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: return Ingest(0, null, "不是合法 JSON（可能是加密配置）")
+
+        var added = 0
+        parseSites(obj).forEach { out[it.key] = it; added++ }
 
         val template = obj.str("imgProxy")
         if (template.startsWith("http")) {
@@ -56,9 +116,63 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             }
             if (child.isNotEmpty()) {
                 val absolute = if (child.startsWith("http")) child else resolve(url, child)
-                if (absolute != url) collect(absolute, out, proxies, depth + 1)
+                if (absolute != url) added += ingest(absolute, out, proxies, depth + 1).sites
             }
         }
+
+        if (added == 0) {
+            val sites = obj.arr("sites")
+            val type3 = sites.count { it.isJsonObject && it.asJsonObject.intOr("type", 1) > 2 }
+            if (type3 > 0) {
+                val spider = obj.str("spider").substringBefore(';')
+                val verdict = if (spider.startsWith("http")) probeJar(spider) else ""
+                return Ingest(0, null, "${sites.size()} 个站点里 $type3 个是 type 3（spider），$verdict")
+            }
+            return Ingest(0, null, if (sites.size() > 0) "${sites.size()} 个站点但都不是 HTTP CMS（type 0/1）" else "配置里没有 sites")
+        }
+        return Ingest(added, null, "解析到 $added 个可用站点")
+    }
+
+    /** 判断 type 3 的 spider 包能不能跑：加固包（.so/.guard）当前版本无解，明文 dex 可接。 */
+    private suspend fun probeJar(url: String): String = runCatching {
+        val bytes = cms.rawBytes(url)
+        if (bytes.size > MAX_JAR_BYTES) return@runCatching "spider 包过大（${bytes.size / 1024 / 1024} MB）"
+        val names = mutableListOf<String>()
+        ZipInputStream(bytes.inputStream()).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null && names.size < 800) {
+                names += entry.name
+                entry = zip.nextEntry
+            }
+        }
+        when {
+            names.any { it.endsWith(".so") } || names.any { it.endsWith(".guard") } ->
+                "spider 是加固包（native 加密），当前版本无法运行"
+            names.any { it.endsWith(".dex") } || names.any { it.endsWith(".class") } ->
+                "spider 是明文 jar"
+            else -> "spider 包结构未知"
+        }
+    }.getOrElse { "spider 探测失败：${it.message}" }
+
+    private fun magicOf(b: ByteArray): String = when {
+        b.size >= 3 && b[0] == 0xFF.toByte() && b[1] == 0xD8.toByte() -> MIME_IMAGE
+        b.size >= 4 && b[0] == 0x89.toByte() && b[1] == 'P'.code.toByte() -> MIME_IMAGE
+        b.size >= 4 && b[0] == 0x50.toByte() && b[1] == 0x4B.toByte() -> MIME_ZIP
+        b.size >= 1 && b[0] == '<'.code.toByte() -> "html"
+        else -> "text"
+    }
+
+    private fun extractLinks(html: String, base: String): List<String> {
+        val seen = LinkedHashMap<String, Boolean>()
+        CLIPBOARD.findAll(html).forEach { seen[it.groupValues[1].trim()] = true }
+        HREF.findAll(html).forEach { seen[it.groupValues[1].trim()] = true }
+        RAW_URL.findAll(html).forEach { seen[it.value.trim()] = true }
+        return seen.keys
+            .map { if (it.startsWith("http")) it else resolve(base, it) }
+            .filter { it.startsWith("http") }
+            .filter { it != base }
+            .filterNot { ASSET.containsMatchIn(it) }
+            .distinct()
     }
 
     private fun parseSites(obj: JsonObject): List<TvSite> =
@@ -89,5 +203,23 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
     private fun resolve(base: String, relative: String): String {
         val httpUrl = base.toHttpUrlOrNull() ?: return relative
         return httpUrl.resolve(relative)?.toString() ?: relative
+    }
+
+    private companion object {
+        const val MIME_IMAGE = "image"
+        const val MIME_ZIP = "zip"
+        const val MAX_LINKS = 8
+        const val MAX_JAR_BYTES = 16 * 1024 * 1024
+        const val BROWSER_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        val UA_HEADER = mapOf("User-Agent" to BROWSER_UA)
+
+        val CLIPBOARD = Regex("""data-clipboard-text=["']([^"']+)["']""")
+        val HREF = Regex("""href=["']([^"']+)["']""")
+        val RAW_URL = Regex("""https?://[^\s"'<>)\\]""")
+        val ASSET = Regex(
+            """(?i)\.(css|js|png|jpg|jpeg|gif|svg|ico|woff2?|ttf)(\?|$)""" +
+                """|baidu\.com|cloudflare|google|gstatic|zstatic|jquery|googleapis"""
+        )
     }
 }

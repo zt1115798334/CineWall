@@ -122,6 +122,32 @@ fun ConfigScreen(state: AppState) {
         Spacer(Modifier.height(18.dp))
         Text(state.status, color = TextDim, fontSize = 13.sp)
 
+        if (state.configNote.isNotBlank()) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = state.configNote,
+                color = if (state.sites.isEmpty()) Color(0xFFE09A72) else TextDim,
+                fontSize = 13.sp
+            )
+        }
+
+        if (state.configCandidates.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "导航页入口（${state.configCandidates.size}）",
+                color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold
+            )
+            state.configCandidates.forEach { c ->
+                Text(
+                    text = (if (c.ok) "✓ " else "✗ ") + "${c.sites} 站 · ${c.note}\n${c.url}",
+                    color = if (c.ok) Color(0xFF9FB08A) else Color(0xFFB08A80),
+                    fontSize = 11.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
         DisplayPanel(state)
 
         if (state.sites.isNotEmpty()) {

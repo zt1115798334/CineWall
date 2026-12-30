@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.cinewall.tv.data.CmsClient
+import com.cinewall.tv.data.ConfigCandidate
 import com.cinewall.tv.data.ConfigLoader
 import com.cinewall.tv.data.Episode
 import com.cinewall.tv.data.FavoriteEntry
@@ -108,6 +109,14 @@ class AppState(private val context: Context) {
         private set
 
     var status by mutableStateOf("尚未加载资源接口")
+        private set
+
+    /** 配置加载的结论：说清是网页、反爬图、加固 jar 还是真的没源。 */
+    var configNote by mutableStateOf("")
+        private set
+
+    /** 导航页模式下，逐个试过的入口及各自结局。 */
+    var configCandidates by mutableStateOf<List<ConfigCandidate>>(emptyList())
         private set
 
     /** 列表页离场时登记的焦点位置，回来时由各自列表页消费。 */
@@ -227,6 +236,8 @@ class AppState(private val context: Context) {
                     .getOrDefault(LoadedConfig())
             }
             val configured = loaded.sites
+            configNote = loaded.note
+            configCandidates = loaded.candidates
             // 只填了增强服务地址时，代理地址也能从它推出来，不用用户手填
             imgProxy = loaded.imgProxy.takeIf { it.enabled } ?: proxyForServer()
 
@@ -238,7 +249,7 @@ class AppState(private val context: Context) {
             sites = merged
             if (merged.isEmpty()) {
                 loading = false
-                status = "没有任何可用站点（接口为空，或只含 type>=3 的 jar 源）"
+                status = loaded.note.ifBlank { "没有任何可用站点（接口为空，或只含 type>=3 的 jar 源）" }
                 return@launch
             }
 
