@@ -8,6 +8,16 @@ import java.util.zip.ZipInputStream
 /** 导航页里试过的一个入口，用于在设置页如实列出每个地址的结局。 */
 data class ConfigCandidate(val url: String, val sites: Int, val ok: Boolean, val note: String)
 
+data class SpiderSource(
+    val key: String,
+    val name: String,
+    val className: String,
+    val spiderUrl: String,
+    val md5: String,
+    val ext: String,
+    val type: Int = 3
+)
+
 /**
  * 解析结果。除了站点，还要带回「为什么是这样」：
  * 真实世界里同一句"加载失败"可能是网页、反爬图片、加固 jar、加密配置，用户必须看得见区别。
@@ -16,7 +26,8 @@ data class LoadedConfig(
     val sites: List<TvSite> = emptyList(),
     val imgProxy: ImgProxy = ImgProxy(),
     val note: String = "",
-    val candidates: List<ConfigCandidate> = emptyList()
+    val candidates: List<ConfigCandidate> = emptyList(),
+    val spiderSources: List<SpiderSource> = emptyList()
 )
 
 /**
@@ -37,9 +48,10 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
         val out = LinkedHashMap<String, TvSite>()
         val proxies = mutableListOf<ImgProxy>()
         val candidates = mutableListOf<ConfigCandidate>()
+        val spiderSources = LinkedHashMap<String, SpiderSource>()
         val trimmed = url.trim()
 
-        val first = ingest(trimmed, out, proxies, 0)
+        val first = ingest(trimmed, out, proxies, spiderSources, 0)
         var note = first.note
 
         // 顶层是网页 → 当导航页处理：把它列出的接口逐个试一遍
@@ -48,7 +60,7 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             val links = extractLinks(page, trimmed)
             for (link in links.take(MAX_LINKS)) {
                 val tmp = LinkedHashMap<String, TvSite>()
-                val r = ingest(link, tmp, proxies, 1)
+                val r = ingest(link, tmp, proxies, spiderSources, 1)
                 out.putAll(tmp)
                 candidates += ConfigCandidate(link, r.sites, r.sites > 0, r.note)
             }
@@ -63,7 +75,8 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             sites = out.values.toList(),
             imgProxy = proxies.firstOrNull { it.enabled } ?: ImgProxy(),
             note = note,
-            candidates = candidates
+            candidates = candidates,
+            spiderSources = spiderSources.values.toList()
         )
     }
 
@@ -71,6 +84,7 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
         url: String,
         out: MutableMap<String, TvSite>,
         proxies: MutableList<ImgProxy>,
+        spiderSources: MutableMap<String, SpiderSource>,
         depth: Int
     ): Ingest {
         if (depth > 2) return Ingest(0, null, "层级过深")
@@ -94,6 +108,7 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             ?.takeIf { it.isJsonObject }?.asJsonObject
             ?: return Ingest(0, null, "不是合法 JSON（可能是加密配置）")
 
+        parseSpiderSources(obj).forEach { spiderSources[it.key] = it }
         var added = 0
         parseSites(obj).forEach { out[it.key] = it; added++ }
 
@@ -116,7 +131,7 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             }
             if (child.isNotEmpty()) {
                 val absolute = if (child.startsWith("http")) child else resolve(url, child)
-                if (absolute != url) added += ingest(absolute, out, proxies, depth + 1).sites
+                if (absolute != url) added += ingest(absolute, out, proxies, spiderSources, depth + 1).sites
             }
         }
 
@@ -190,6 +205,35 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             match.groupValues[1].toInt(16).toChar().toString()
         }
         return result.trim().trimEnd(';', ',', ')')
+    }
+
+    private fun parseSpiderSources(obj: JsonObject): List<SpiderSource> {
+        val rawSpider = obj.str("spider")
+        val spiderUrl = rawSpider.substringBefore(';')
+        val md5 = Regex("""(?i);md5;([0-9a-f]{32})""")
+            .find(rawSpider)?.groupValues?.getOrNull(1).orEmpty()
+        return obj.arr("sites").mapNotNull { element ->
+            if (!element.isJsonObject) return@mapNotNull null
+            val site = element.asJsonObject
+            if (site.intOr("type", 1) != 3) return@mapNotNull null
+            val className = site.str("api").trim()
+            if (className.isBlank()) return@mapNotNull null
+            val key = site.str("key").ifBlank { className }
+            val extElement = site.get("ext")
+            val ext = when {
+                extElement == null || extElement.isJsonNull -> ""
+                extElement.isJsonPrimitive && extElement.asJsonPrimitive.isString -> extElement.asString
+                else -> extElement.toString()
+            }
+            SpiderSource(
+                key = key,
+                name = site.str("name").ifBlank { key },
+                className = className,
+                spiderUrl = spiderUrl,
+                md5 = md5,
+                ext = ext
+            )
+        }
     }
 
     private fun parseSites(obj: JsonObject): List<TvSite> =
