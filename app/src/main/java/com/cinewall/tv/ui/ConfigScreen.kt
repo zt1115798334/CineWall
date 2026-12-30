@@ -54,7 +54,7 @@ fun ConfigScreen(state: AppState) {
         Spacer(Modifier.height(8.dp))
         Text(
             "两处都可留空：只填资源接口 = 直连源站；只填增强服务 = 走 MediaFusion 的墙。\n" +
-                "资源接口支持 TVBox type 0（XML CMS）/ type 1（JSON CMS），多仓会自动展开，type 3 的 jar 源跳过。",
+                "资源接口支持 TVBox type 0（XML CMS）/ type 1（JSON CMS），多仓会自动展开，type 3 Java Spider 会单独识别并显示运行状态；未接入运行桥接的源不会伪装成可用站点。",
             color = TextDim,
             fontSize = 13.sp
         )
@@ -146,6 +146,43 @@ fun ConfigScreen(state: AppState) {
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+
+        if (state.spiderSources.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "已识别 Java Spider（${state.spiderSources.size}，当前尚未执行）",
+                color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(6.dp))
+            state.spiderSources.take(20).forEach { spider ->
+                Text(
+                    text = "· ${spider.name}  [${spider.className}]",
+                    color = Color(0xFFE0B17A),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = when {
+                        spider.spiderUrl.isBlank() -> "未提供 spider 包地址"
+                        spider.md5.isNotBlank() -> "包：${spider.spiderUrl} · MD5 ${spider.md5}"
+                        else -> "包：${spider.spiderUrl}"
+                    },
+                    color = TextDim,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (state.spiderSources.size > 20) {
+                Text("另有 ${state.spiderSources.size - 20} 个未展开", color = TextDim, fontSize = 11.sp)
+            }
+            Text(
+                "说明：当前版本只完成源描述保留；Java Spider 仍未加载执行。加固包不会尝试解密或绕过保护。",
+                color = Color(0xFFE09A72),
+                fontSize = 11.sp
+            )
         }
 
         DisplayPanel(state)
