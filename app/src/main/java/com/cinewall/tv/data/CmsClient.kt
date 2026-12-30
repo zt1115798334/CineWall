@@ -100,7 +100,10 @@ class CmsClient {
         return if (site.type == 0) parseXml(text) else parseJson(text)
     }
 
-    suspend fun home(site: TvSite): CmsPage = page(site, emptyMap())
+    suspend fun home(site: TvSite): CmsPage =
+        // HTTP CMS 走 `ac=detail`：不带这个参数时，苹果 CMS 只回列表字段，
+        // vod_pic 全空 —— 影视墙会变成一排灰格子。detail 模式才带海报和线路。
+        page(site, if (site.isSpider) emptyMap() else mapOf("ac" to "detail"))
 
     suspend fun category(site: TvSite, typeId: String, page: Int): CmsPage =
         page(site, mapOf("ac" to "detail", "t" to typeId, "pg" to page.toString()))

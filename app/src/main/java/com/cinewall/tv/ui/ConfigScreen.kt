@@ -1,6 +1,7 @@
 package com.cinewall.tv.ui
 
 import androidx.activity.compose.BackHandler
+import com.cinewall.tv.data.BuiltinSources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -114,6 +115,12 @@ fun ConfigScreen(state: AppState) {
             }
             TextButton(onClick = { configUrl = "http://192.168.1.11:18091/api/v1/tvbox/config" }) {
                 Text("填入 MediaFusion 示例", color = TextDim, fontSize = 13.sp)
+            }
+            TextButton(onClick = {
+                configUrl = BuiltinSources.KEY_FOUR
+                state.saveConfig(BuiltinSources.KEY_FOUR, serverUrl)
+            }) {
+                Text("一键内置源（4 站直连）", color = TextDim, fontSize = 13.sp)
             }
             TextButton(onClick = { state.navigate(Screen.Wall) }) {
                 Text("返回影视墙", color = Gold, fontSize = 14.sp)

@@ -58,6 +58,24 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
         val spiderSources = LinkedHashMap<String, SpiderSource>()
         val trimmed = url.trim()
 
+        // 内置源 / 直接粘 JSON：不联网、不走导航页，立刻出站点（type 1 直连，任何设备都能用）
+        val inline = BuiltinSources.jsonOf(trimmed) ?: trimmed.takeIf { it.startsWith("{") }
+        if (inline != null) {
+            val obj = runCatching { JsonParser.parseString(inline) }.getOrNull()
+                ?.takeIf { it.isJsonObject }?.asJsonObject
+            if (obj != null) {
+                parseSites(obj).forEach { out[it.key] = it }
+                parseSpiderSources(obj).forEach { spiderSources[it.key] = it }
+                return LoadedConfig(
+                    sites = out.values.toList(),
+                    imgProxy = ImgProxy(),
+                    note = "内置/粘贴配置：${out.size} 个 HTTP 站点" +
+                        if (spiderSources.isEmpty()) "" else " + ${spiderSources.size} 个 spider 源",
+                    spiderSources = spiderSources.values.toList()
+                )
+            }
+        }
+
         val first = ingest(trimmed, out, proxies, spiderSources, 0)
         var note = first.note
 
