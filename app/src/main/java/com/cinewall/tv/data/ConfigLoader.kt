@@ -38,7 +38,9 @@ data class LoadedConfig(
     val imgProxy: ImgProxy = ImgProxy(),
     val note: String = "",
     val candidates: List<ConfigCandidate> = emptyList(),
-    val spiderSources: List<SpiderSource> = emptyList()
+    val spiderSources: List<SpiderSource> = emptyList(),
+    /** 配置里的 `parses`（JSON 解析接口）。播放前用它把「分享页」线路解成真流地址。 */
+    val parses: List<ParseApi> = emptyList()
 )
 
 /**
@@ -60,6 +62,7 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
         val proxies = mutableListOf<ImgProxy>()
         val candidates = mutableListOf<ConfigCandidate>()
         val spiderSources = LinkedHashMap<String, SpiderSource>()
+        val parseSet = LinkedHashMap<String, ParseApi>()
         val trimmed = url.trim()
 
         // 内置源 / 直接粘 JSON：不联网、不走导航页，立刻出站点（type 1 直连，任何设备都能用）
@@ -70,17 +73,20 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             if (obj != null) {
                 parseSites(obj).forEach { out[it.key] = it }
                 parseSpiderSources(obj).forEach { spiderSources[it.key] = it }
+                parseParses(obj).forEach { parseSet["${it.name}|${it.url}"] = it }
                 return LoadedConfig(
                     sites = out.values.toList(),
                     imgProxy = ImgProxy(),
                     note = "内置/粘贴配置：${out.size} 个 HTTP 站点" +
-                        if (spiderSources.isEmpty()) "" else " + ${spiderSources.size} 个 spider 源",
-                    spiderSources = spiderSources.values.toList()
+                        if (spiderSources.isEmpty()) "" else " + ${spiderSources.size} 个 spider 源" +
+                        if (parseSet.isEmpty()) "" else " + ${parseSet.size} 个解析接口",
+                    spiderSources = spiderSources.values.toList(),
+                    parses = parseSet.values.toList()
                 )
             }
         }
 
-        val first = ingest(trimmed, out, proxies, spiderSources, 0)
+        val first = ingest(trimmed, out, proxies, spiderSources, parseSet, 0)
         var note = first.note
 
         // 顶层是网页 → 当导航页处理：把它列出的接口逐个试一遍
@@ -95,6 +101,7 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
                 val sites: Map<String, TvSite>,
                 val imgProxies: List<ImgProxy>,
                 val spiders: Map<String, SpiderSource>,
+                val parses: Map<String, ParseApi>,
                 val r: Ingest
             )
             val hits = coroutineScope {
@@ -103,8 +110,9 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
                         val tmp = LinkedHashMap<String, TvSite>()
                         val tmpProxies = mutableListOf<ImgProxy>()
                         val tmpSpiders = LinkedHashMap<String, SpiderSource>()
-                        val r = ingest(link, tmp, tmpProxies, tmpSpiders, 1)
-                        Hit(index, link, tmp, tmpProxies, tmpSpiders, r)
+                        val tmpParses = LinkedHashMap<String, ParseApi>()
+                        val r = ingest(link, tmp, tmpProxies, tmpSpiders, tmpParses, 1)
+                        Hit(index, link, tmp, tmpProxies, tmpSpiders, tmpParses, r)
                     }
                 }.awaitAll()
             }.sortedBy { it.index }
@@ -113,6 +121,7 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
                 out.putAll(hit.sites)
                 proxies += hit.imgProxies
                 spiderSources.putAll(hit.spiders)
+                parseSet.putAll(hit.parses)
                 candidates += ConfigCandidate(
                     url = hit.link,
                     sites = hit.r.sites,
@@ -125,7 +134,8 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
                 "这是导航页：列出 ${candidates.size} 个入口，逐个试过都不可用"
             } else {
                 "从导航页接入：${candidates.count { it.ok }} 个入口可用，" +
-                    "共 ${out.size} 个 HTTP 站点 + ${candidates.sumOf { it.spiders }} 个 spider 源"
+                    "共 ${out.size} 个 HTTP 站点 + ${candidates.sumOf { it.spiders }} 个 spider 源" +
+                    if (parseSet.isEmpty()) "" else " + ${parseSet.size} 个解析接口"
             }
         }
 
@@ -134,7 +144,8 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             imgProxy = proxies.firstOrNull { it.enabled } ?: ImgProxy(),
             note = note,
             candidates = candidates,
-            spiderSources = spiderSources.values.toList()
+            spiderSources = spiderSources.values.toList(),
+            parses = parseSet.values.toList()
         )
     }
 
@@ -143,6 +154,7 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
         out: MutableMap<String, TvSite>,
         proxies: MutableList<ImgProxy>,
         spiderSources: MutableMap<String, SpiderSource>,
+        parseSet: MutableMap<String, ParseApi>,
         depth: Int
     ): Ingest {
         if (depth > 2) return Ingest(0, null, "层级过深")
@@ -168,6 +180,7 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             ?: return Ingest(0, null, "不是合法 JSON（可能是加密配置）")
 
         parseSpiderSources(obj).forEach { spiderSources[it.key] = it }
+        parseParses(obj).forEach { parseSet["${it.name}|${it.url}"] = it }
         var added = 0
         parseSites(obj).forEach { out[it.key] = it; added++ }
 
@@ -190,7 +203,7 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             }
             if (child.isNotEmpty()) {
                 val absolute = if (child.startsWith("http")) child else resolve(url, child)
-                if (absolute != url) added += ingest(absolute, out, proxies, spiderSources, depth + 1).sites
+                if (absolute != url) added += ingest(absolute, out, proxies, spiderSources, parseSet, depth + 1).sites
             }
         }
 
@@ -315,6 +328,39 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             )
         }
     }
+
+    /**
+     * 解析 `parses` 数组。TVBox 的解析接口有两种写法：
+     * 老式单条 `"parses":["https://jx.xx/?url="]` 和新式数组对象 `[{name,type,url,ext}]`，
+     * 两种都要认，否则接上饭太硬这类新格式配置就等于没接。
+     */
+    private fun parseParses(obj: JsonObject): List<ParseApi> =
+        obj.arr("parses").mapNotNull { element ->
+            when {
+                element.isJsonPrimitive -> {
+                    val url = element.asString.trim()
+                    if (url.startsWith("http")) ParseApi(name = "解析", type = 0, url = url) else null
+                }
+                element.isJsonObject -> {
+                    val o = element.asJsonObject
+                    val url = o.str("url").trim()
+                    if (!url.startsWith("http")) return@mapNotNull null
+                    val extElement = o.get("ext")
+                    val ext = when {
+                        extElement == null || extElement.isJsonNull -> ""
+                        extElement.isJsonPrimitive && extElement.asJsonPrimitive.isString -> extElement.asString
+                        else -> extElement.toString()
+                    }
+                    ParseApi(
+                        name = o.str("name").ifBlank { "解析" },
+                        type = o.intOr("type", 0),
+                        url = url,
+                        ext = ext
+                    )
+                }
+                else -> null
+            }
+        }
 
     private fun parseSites(obj: JsonObject): List<TvSite> =
         obj.arr("sites").mapNotNull { element ->

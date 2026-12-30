@@ -8,6 +8,10 @@ object Store {
     private const val KEY_CONFIG = "config_url"
     private const val KEY_SERVER = "server_url"
     private const val KEY_COMPACT = "force_compact"
+    private const val KEY_PARSES = "parses_json"
+    private const val KEY_QUARK = "quark_cookie"
+    private const val KEY_BAIDU = "baidu_bduss"
+    private const val KEY_ALIST = "alist_url"
 
     private fun sp(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -28,5 +32,35 @@ object Store {
 
     fun saveForceCompact(context: Context, value: Boolean) {
         sp(context).edit().putBoolean(KEY_COMPACT, value).apply()
+    }
+
+    // ---------------------------------------------------------------- 解析接口 / 网盘凭证
+
+    /** 配置里解析出来的 `parses`（JSON 文本）。播放前要拿它解分享页，冷启动就得还在。 */
+    fun parsesJson(context: Context): String = sp(context).getString(KEY_PARSES, "").orEmpty()
+
+    fun saveParsesJson(context: Context, json: String) {
+        sp(context).edit().putString(KEY_PARSES, json).apply()
+    }
+
+    /** 夸克网盘登录 Cookie（`__puus=...; __uid=...`）：没有它只能列出文件、拿不到下载直链。 */
+    fun quarkCookie(context: Context): String = sp(context).getString(KEY_QUARK, "").orEmpty()
+
+    fun saveQuarkCookie(context: Context, value: String) {
+        sp(context).edit().putString(KEY_QUARK, value.trim()).apply()
+    }
+
+    /** 百度网盘 BDUSS：取直链必需。 */
+    fun baiduBduss(context: Context): String = sp(context).getString(KEY_BAIDU, "").orEmpty()
+
+    fun saveBaiduBduss(context: Context, value: String) {
+        sp(context).edit().putString(KEY_BAIDU, value.trim()).apply()
+    }
+
+    /** AList / WebDAV 入口（影视仓「网盘」页同一套思路：外面挂一份 alist，App 只当客户端）。 */
+    fun alistUrl(context: Context): String = sp(context).getString(KEY_ALIST, "").orEmpty()
+
+    fun saveAlistUrl(context: Context, value: String) {
+        sp(context).edit().putString(KEY_ALIST, value.trim()).apply()
     }
 }

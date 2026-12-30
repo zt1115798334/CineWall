@@ -42,6 +42,9 @@ fun ConfigScreen(state: AppState) {
 
     var configUrl by remember { mutableStateOf(state.configUrl) }
     var serverUrl by remember { mutableStateOf(state.serverUrl) }
+    var quarkCookie by remember { mutableStateOf(state.quarkCookie) }
+    var baiduBduss by remember { mutableStateOf(state.baiduBduss) }
+    var alistUrl by remember { mutableStateOf(state.alistUrl) }
 
     Column(
         Modifier
@@ -129,6 +132,105 @@ fun ConfigScreen(state: AppState) {
 
         Spacer(Modifier.height(18.dp))
         Text(state.status, color = TextDim, fontSize = 13.sp)
+
+        // 解析接口：影视仓能播「分享页」线路靠的就是这一串接口，数量和名字都要能让用户核对
+        Spacer(Modifier.height(14.dp))
+        Text(
+            "解析接口（parses）：${state.parses.size} 个",
+            color = if (state.parses.isEmpty()) Color(0xFFE09A72) else TextMain,
+            fontSize = 14.sp, fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            if (state.parses.isEmpty()) {
+                "配置里没有 parses。分享页/网盘线路就只能靠网盘直解和页面兜底，遇到播不了是正常的。"
+            } else {
+                "播放前按顺序试，谁先吐出 m3u8/mp4 就用谁：" +
+                    state.parses.take(6).joinToString("、") { "${it.name}(type ${it.type})" } +
+                    if (state.parses.size > 6) " …共 ${state.parses.size} 个" else ""
+            },
+            color = if (state.parses.isEmpty()) Color(0xFFE09A72) else TextDim,
+            fontSize = 12.sp
+        )
+
+        Spacer(Modifier.height(14.dp))
+        Text("网盘凭证（可选）", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "阿里云盘分享匿名就能播；夸克要 Cookie 才能取下载直链，百度要 BDUSS。留空即不启用对应网盘。",
+            color = TextDim, fontSize = 12.sp
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            TextField(
+                value = quarkCookie,
+                onValueChange = { quarkCookie = it },
+                singleLine = true,
+                label = { Text("夸克 Cookie（__puus=...; __uid=...）") },
+                modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+            TextField(
+                value = baiduBduss,
+                onValueChange = { baiduBduss = it },
+                singleLine = true,
+                label = { Text("百度 BDUSS") },
+                modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextField(
+                value = alistUrl,
+                onValueChange = { alistUrl = it },
+                singleLine = true,
+                label = { Text("AList 地址（可选，如 http://192.168.1.11:5244）") },
+                modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+            Button(
+                onClick = { state.saveNetdisk(quarkCookie, baiduBduss, alistUrl) },
+                colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+            ) { Text("保存网盘凭证", fontSize = 13.sp) }
+            // 手工去浏览器复制 __puus 太麻烦，这里给一个内置登录页，登录完成后自动抓 Cookie。
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            Button(
+                onClick = {
+                    runCatching {
+                        ctx.startActivity(
+                            android.content.Intent(ctx, com.cinewall.tv.NetdiskLoginActivity::class.java)
+                        )
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+            ) { Text("登录夸克", fontSize = 13.sp) }
+        }
+
 
         if (state.configNote.isNotBlank()) {
             Spacer(Modifier.height(10.dp))

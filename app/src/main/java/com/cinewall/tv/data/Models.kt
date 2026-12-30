@@ -23,6 +23,23 @@ data class TvSite(
 
 data class VodClass(val typeId: String, val typeName: String)
 
+/**
+ * TVBox 配置里的 `parses` —— JSON 解析接口。
+ *
+ * 这是影视仓能播「分享页」线路的真正原因：CMS/spider 返回的 `vod_play_url` 经常不是流地址，
+ * 而是 `https://xx.com/share/abc123` 这种网页。TVBox 不会直接把网页丢给播放器，它按顺序去问
+ * 配置里这一串解析接口（优酷/QQ/奇艺/芒果各类解析），谁先吐出 `m3u8/mp4` 就用谁。
+ *
+ * `type`: 0 = 直接把播放地址拼在接口 url 后面（`url + encode(播放地址)`）；
+ *         1 = POST `url=encode(播放地址)`。`ext` 是 JSON 文本，里面可能带 `header`。
+ */
+data class ParseApi(
+    val name: String,
+    val type: Int = 0,
+    val url: String = "",
+    val ext: String = ""
+)
+
 data class Vod(
     val id: String,
     val name: String,

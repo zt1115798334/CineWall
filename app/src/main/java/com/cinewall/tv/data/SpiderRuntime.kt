@@ -149,6 +149,34 @@ object SpiderRuntime {
     // ------------------------------------------------------------ jar / loader
 
     /**
+     * 向 spider 要某一集的播放内容 —— TVBox 播放前的必经一步。
+     *
+     * 为什么必须有它：花卷/多多这类 spider 的 `vod_play_url` 里存的**不是地址**，而是一串
+     * base64 指令（解码后长这样：`{"a":"quark","b":"{...fid/key...}","c":"original"}`）。
+     * 影视仓能播，是因为它在点播时调用 `playerContent(flag, id, null)`，由 spider 现场把指令
+     * 换成真实直链（或返回 `parse=1` + 待解析地址）。少了这一步，再好的解析接口也没用。
+     *
+     * 返回 spider 的原始 JSON：`{"parse":0,"url":"...","header":"{...}"}`
+     */
+    suspend fun playerContent(site: TvSite, flag: String, id: String): String =
+        withContext(Dispatchers.IO) {
+            val started = System.currentTimeMillis()
+            try {
+                val jar = ensureJar(site)
+                jars[site.key] = jar
+                val spider = instance(site, jar)
+                val text = spider.playerContent(flag, id, null)
+                Log.i(TAG, "playerContent flag=$flag -> ${text?.take(200)}")
+                event("[${site.key}] playerContent($flag) ✓ ${text.length}B ${System.currentTimeMillis() - started}ms")
+                text
+            } catch (t: Throwable) {
+                Log.i(TAG, "playerContent flag=$flag FAIL ${chain(t)}")
+                event("[${site.key}] playerContent($flag) ✗ ${chain(t)}")
+                throw IOException("spider 取播放地址失败：${unwrap(t)}")
+            }
+        }
+
+    /**
      * 下载并校验 spider 包。同 MD5 的包只下一次；MD5 不符直接拒绝加载
      * （包被替换就等于把任意代码装进电视，这一步不能省）。
      */

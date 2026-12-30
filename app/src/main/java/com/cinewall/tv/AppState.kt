@@ -17,7 +17,12 @@ import com.cinewall.tv.data.HistoryEntry
 import com.cinewall.tv.data.ImgProxy
 import com.cinewall.tv.data.Library
 import com.cinewall.tv.data.LoadedConfig
+import com.cinewall.tv.data.ParseApi
+import com.cinewall.tv.data.PlayerSession
 import com.cinewall.tv.data.PlayLine
+import com.cinewall.tv.data.PlayParser
+import com.cinewall.tv.data.SessionSite
+import com.cinewall.tv.data.SessionSource
 import com.cinewall.tv.data.SearchLoader
 import com.cinewall.tv.data.ServerWall
 import com.cinewall.tv.data.SourcedVod
@@ -159,6 +164,31 @@ class AppState(private val context: Context) {
 
     /** site.key → spider 的运行结局（✓ 返回多少字节 / ✗ 卡在哪一步），设置页据此如实展示。 */
     var spiderStatus by mutableStateOf<Map<String, String>>(emptyMap())
+
+    /**
+     * 配置里的 `parses`（JSON 解析接口）。
+     * 影视仓能播「分享页」线路靠的就是它：播放前按顺序问这些接口，谁先吐出流地址就用谁。
+     * 冷启动从 Store 读回来，不然重启一次所有分享页线路就全废。
+     */
+    var parses by mutableStateOf<List<ParseApi>>(emptyList())
+        private set
+
+    /** 网盘凭证：夸克/百度取直链必需；AList 地址对齐影视仓「网盘」页那套挂载方式。 */
+    var quarkCookie by mutableStateOf(Store.quarkCookie(context))
+        private set
+    var baiduBduss by mutableStateOf(Store.baiduBduss(context))
+        private set
+    var alistUrl by mutableStateOf(Store.alistUrl(context))
+        private set
+
+    fun saveNetdisk(quark: String, baidu: String, alist: String) {
+        quarkCookie = quark.trim()
+        baiduBduss = baidu.trim()
+        alistUrl = alist.trim()
+        Store.saveQuarkCookie(context, quarkCookie)
+        Store.saveBaiduBduss(context, baiduBduss)
+        Store.saveAlistUrl(context, alistUrl)
+    }
 
     /** 排障三行：设备 ABI、已落盘的包、诊断文件路径（每条都是用户能直接看/转发的硬信息）。 */
     var spiderAbi by mutableStateOf("")
@@ -369,7 +399,37 @@ class AppState(private val context: Context) {
     }
 
     fun boot() {
+        parses = decodeParses(Store.parsesJson(context))
         if (configUrl.isNotBlank()) load()
+    }
+
+    /** 解析接口要落盘：分享页线路靠它，重启后必须还在。 */
+    private fun encodeParses(list: List<ParseApi>): String {
+        val arr = org.json.JSONArray()
+        list.forEach {
+            arr.put(
+                org.json.JSONObject()
+                    .put("name", it.name).put("type", it.type).put("url", it.url).put("ext", it.ext)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeParses(raw: String): List<ParseApi> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val url = o.optString("url")
+                if (!url.startsWith("http")) null else ParseApi(
+                    name = o.optString("name").ifBlank { "解析" },
+                    type = o.optInt("type", 0),
+                    url = url,
+                    ext = o.optString("ext")
+                )
+            }
+        }.getOrDefault(emptyList())
     }
 
     /** 从播放器返回后刷新历史（进度是在播放器里落库的）。 */
@@ -418,6 +478,10 @@ class AppState(private val context: Context) {
             configNote = loaded.note
             configCandidates = loaded.candidates
             spiderSources = loaded.spiderSources
+            if (loaded.parses.isNotEmpty()) {
+                parses = loaded.parses
+                Store.saveParsesJson(context, encodeParses(loaded.parses))
+            }
             // 只填了增强服务地址时，代理地址也能从它推出来，不用用户手填
             imgProxy = loaded.imgProxy.takeIf { it.enabled } ?: proxyForServer()
 
@@ -696,7 +760,34 @@ class AppState(private val context: Context) {
             durationMs = 0L,
             updatedAt = System.currentTimeMillis()
         )
-        launchPlayer(episode.url, "${vod.name} ${episode.name}".trim(), entry)
+        launchPlayer(episode.url, "${vod.name} ${episode.name}".trim(), entry, sessionFor(vod, site, lineIndex, episodeIndex, startMs))
+    }
+
+    /**
+     * 打包一份播放会话：整部片的所有线路 + 其它源。
+     * 播放页拿到它才能像影视仓那样选集、切线路、换源，而不是只播一条地址、出事只能退出去。
+     */
+    private fun sessionFor(
+        vod: Vod,
+        site: TvSite,
+        lineIndex: Int,
+        episodeIndex: Int,
+        startMs: Long
+    ): PlayerSession {
+        val lines = runCatching { PlayParser.lines(vod, site.api) }.getOrDefault(emptyList())
+        val sources = aggSources
+            .filter { it.vod.id.isNotBlank() }
+            .map { SessionSource(SessionSite.of(it.site), it.vod.id, it.site.name) }
+        return PlayerSession(
+            vodName = vod.name,
+            vodId = vod.id,
+            site = SessionSite.of(site),
+            lines = lines,
+            lineIndex = lineIndex.coerceIn(0, (lines.size - 1).coerceAtLeast(0)),
+            episodeIndex = episodeIndex,
+            startMs = startMs,
+            sources = sources
+        )
     }
 
     /** 从历史里直接续播（URL 可能过期，过期就提示回详情重选线路）。 */
@@ -708,15 +799,18 @@ class AppState(private val context: Context) {
         launchPlayer(
             entry.episodeUrl,
             "${entry.name} ${entry.episodeName}".trim(),
-            entry.copy(updatedAt = System.currentTimeMillis())
+            entry.copy(updatedAt = System.currentTimeMillis()),
+            null
         )
     }
 
-    private fun launchPlayer(url: String, title: String, entry: HistoryEntry) {
+    private fun launchPlayer(url: String, title: String, entry: HistoryEntry, session: PlayerSession?) {
         val intent = Intent(context, PlayerActivity::class.java)
             .putExtra(PlayerActivity.EXTRA_URL, url)
             .putExtra(PlayerActivity.EXTRA_TITLE, title)
             .putExtra(PlayerActivity.EXTRA_PROGRESS, Library.entryToJson(entry))
+            .putExtra(PlayerActivity.EXTRA_SESSION, session?.toJson().orEmpty())
+            .putExtra(PlayerActivity.EXTRA_PARSES, encodeParses(parses))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
     }

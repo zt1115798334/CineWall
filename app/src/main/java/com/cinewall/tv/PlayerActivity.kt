@@ -1,185 +1,364 @@
 package com.cinewall.tv
 
 import android.os.Bundle
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.cinewall.tv.data.CmsClient
 import com.cinewall.tv.data.HistoryEntry
 import com.cinewall.tv.data.Library
+import com.cinewall.tv.data.ParseApi
 import com.cinewall.tv.data.PlayParser
-import androidx.lifecycle.lifecycleScope
+import com.cinewall.tv.data.PlayerSession
+import com.cinewall.tv.data.Resolver
+import com.cinewall.tv.data.SessionSite
+import com.cinewall.tv.data.SessionSource
+import com.cinewall.tv.data.SpiderRuntime
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 
+/**
+ * 播放页 —— 控件与流程对齐影视仓的 `activity_play` + `player_vod_control_view`：
+ *
+ *  · 顶部信息：片名 · 集名、当前线路/源、倍速、系统时间
+ *  · 中部进度：可拖的进度条 + 已播/总时长
+ *  · 底部操作：上一集 / 播放暂停 / 下一集 / 选集 / 倍速 / 画面比例 / 换源 / 更多
+ *  · 播放前走 [Resolver]：网盘直解 → 配置里的 `parses` → 页面直链
+ *  · 播放失败把「哪一步不行」写在画面上，不在黑屏里干等
+ *  · 播完自动下一集；暂停、退出、切集都落库进度
+ */
 class PlayerActivity : ComponentActivity() {
 
     private var player: ExoPlayer? = null
     private var entry: HistoryEntry? = null
-    private var saved = false
+    private var ticker: Job? = null
 
-    /** 最近一次播放失败的原因，直接显示在播放器上。 */
-    private val errorText = androidx.compose.runtime.mutableStateOf<String?>(null)
+    private val sessionState = mutableStateOf<PlayerSession?>(null)
+    private val titleState = mutableStateOf("")
+    private val lineIndexState = mutableIntStateOf(0)
+    private val episodeIndexState = mutableIntStateOf(0)
 
-    /** 正在把分享页解析成真实流地址。 */
-    private val resolving = androidx.compose.runtime.mutableStateOf(false)
+    private val resolving = mutableStateOf(false)
+    private val errorText = mutableStateOf<String?>(null)
+    private val trailText = mutableStateOf("")
+    private val showControls = mutableStateOf(true)
+    private val speedState = mutableFloatStateOf(1f)
+    private val scaleState = mutableIntStateOf(0)
+    private val posMs = mutableLongStateOf(0L)
+    private val durMs = mutableLongStateOf(0L)
+    private val playing = mutableStateOf(false)
+    /** 当前打开的弹层：选集 / 倍速 / 换源 / 更多（线路）。 */
+    private val sheet = mutableStateOf<String?>(null)
+
+    private var parses: List<ParseApi> = emptyList()
+    private var streamHeader: Map<String, String> = emptyMap()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        SpiderRuntime.attach(applicationContext)
 
         val url = intent.getStringExtra(EXTRA_URL).orEmpty()
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
-        if (url.isBlank()) {
+        entry = Library.entryFromJson(intent.getStringExtra(EXTRA_PROGRESS))
+        parses = decodeParses(intent.getStringExtra(EXTRA_PARSES))
+        val session = PlayerSession.fromJson(intent.getStringExtra(EXTRA_SESSION))
+            .takeIf { it != null && (it.lines.isNotEmpty() || it.episode != null) }
+        if (url.isBlank() && session?.episode == null) {
             finish()
             return
         }
-        entry = Library.entryFromJson(intent.getStringExtra(EXTRA_PROGRESS))
+        sessionState.value = session
+        lineIndexState.intValue = session?.lineIndex ?: 0
+        episodeIndexState.intValue = session?.episodeIndex ?: 0
+        titleState.value = title.ifBlank { session?.vodName.orEmpty() }
 
-        val startMs = entry?.positionMs ?: 0L
         val exo = ExoPlayer.Builder(this).build()
         player = exo
-        // 播放失败必须说出来：黑屏 + 00:00 会让用户以为 App 卡死，实际是源给错了流
         exo.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                errorText.value = "${error.errorCodeName}：${error.message.orEmpty().take(160)}"
+                errorText.value = "${error.errorCodeName}：${error.message.orEmpty().take(140)}"
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playing.value = isPlaying
+            }
+
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) {
+                    errorText.value = null
+                    durMs.longValue = exo.duration.coerceAtLeast(0L)
+                }
+                if (state == Player.STATE_ENDED) autoNext()
             }
         })
+        exo.setPlaybackSpeed(speedState.floatValue)
 
-        // 采集源的第一条线路常常是「分享页」（`/share/<hash>` 的 HTML），
-        // 直接丢给 ExoPlayer 必然报 UnrecognizedInputFormat。这里先把页面解析成真实流地址再播。
-        if (PlayParser.looksPlayable(url)) {
-            start(exo, url, startMs)
-        } else {
-            resolving.value = true
-            lifecycleScope.launch {
-                val direct = runCatching { resolveStream(url) }.getOrNull()
-                resolving.value = false
-                if (direct != null) {
-                    start(exo, direct, startMs)
-                } else {
-                    errorText.value = "这条线路是分享页，页内没有解析出 m3u8/mp4，请在详情页换一条线路"
-                }
-            }
-        }
+        val startMs = session?.startMs?.takeIf { it > 0 } ?: entry?.positionMs ?: 0L
+        val startUrl = session?.episode?.url ?: url
+        if (startUrl.isNotBlank()) openEpisode(lineIndexState.intValue, episodeIndexState.intValue, startMs)
+        else errorText.value = "这条记录没有可用地址"
 
-        setContent { PlayerScreen(exo, title) }
+        startTicker()
+        setContent { PlayerUi(exo) }
     }
 
-    private fun start(exo: ExoPlayer, url: String, startMs: Long) {
-        exo.setMediaItem(mediaItemFor(url), startMs.coerceAtLeast(0L))
+    // ------------------------------------------------------------------ 播放
+
+    /** 解析并起播某一集。解析链的全部结论都写进 [trailText]，失败时说清卡在哪一步。 */
+    private fun openEpisode(lineIndex: Int, episodeIndex: Int, startMs: Long = 0L) {
+        val session = sessionState.value
+        val line = session?.lines?.getOrNull(lineIndex)
+        val episode = line?.episodes?.getOrNull(episodeIndex)
+        if (episode == null) {
+            errorText.value = "没有这一集（线路 ${lineIndex + 1}，第 ${episodeIndex + 1} 集）"
+            return
+        }
+        lineIndexState.intValue = lineIndex
+        episodeIndexState.intValue = episodeIndex
+        titleState.value = listOfNotNull(session?.vodName, episode.name)
+            .joinToString(" ").ifBlank { titleState.value }
+
+        var header = session?.site?.header.orEmpty()
+        resolving.value = true
+        errorText.value = null
+        trailText.value = ""
+        lifecycleScope.launch {
+            var target = episode.url
+            var spiderNote = ""
+            val site = session?.site
+            Log.i(TAG, "openEpisode site=${site?.name} spider=${site?.spiderApi} line=${line?.name} url=${episode.url.take(48)}")
+            // ① 先问 spider：花卷/多多这类站的 vod_play_url 是 base64 指令，不是地址，
+            //    只有 spider.playerContent 才能把它换成真地址（影视仓同样是这一步在前）。
+            if (site != null && site.spiderApi.isNotBlank()) {
+                val pc = runCatching {
+                    SpiderRuntime.playerContent(site.toSite(), line?.name.orEmpty(), episode.url)
+                }.getOrNull()
+                val obj = pc?.takeIf { it.trimStart().startsWith("{") }
+                    ?.let { runCatching { JSONObject(it) }.getOrNull() }
+                if (obj != null) {
+                    val url = obj.optString("url")
+                    if (url.isNotBlank()) target = url
+                    parseHeader(obj.optString("header")).forEach { (k, v) -> header = header + (k to v) }
+                    val parse = obj.optInt("parse", 0)
+                    spiderNote = when (parse) {
+                        1 -> "spider 返回待解析地址"
+                        2 -> "spider 返回专用播放器地址"
+                        else -> if (url.isNotBlank()) "spider 直接给出地址" else "spider 没有给出地址"
+                    }
+                    // spider 有时把原因放在 msg 里（例如「还没有配置夸克 Cookie」），
+                    // 这句比任何猜测都准，直接透给用户看。
+                    val msg = obj.optString("msg")
+                    if (msg.isNotBlank()) spiderNote += "（${msg.take(70)}）"
+                } else if (!pc.isNullOrBlank()) {
+                    // 个别 spider 直接回一个裸地址
+                    if (pc.startsWith("http")) target = pc.trim()
+                    spiderNote = "spider 返回裸地址"
+                }
+            }
+
+            val result = Resolver.resolve(target, header, parses, this@PlayerActivity)
+            resolving.value = false
+            trailText.value = (listOfNotNull(spiderNote.takeIf { it.isNotBlank() }) + result.trail.takeLast(3))
+                .joinToString(" ｜ ")
+            if (!result.ok) {
+                errorText.value = "解析失败：${result.via}"
+                Log.i(TAG, "resolve failed for ${episode.url} -> ${result.trail}")
+                return@launch
+            }
+            header = header + result.header
+            playStream(result.url, header, startMs)
+            if (result.url != episode.url) {
+                trailText.value = "已通过「${result.via}」解出播放地址"
+            }
+            rememberCurrent()
+        }
+    }
+
+    /** spider 的 header 有两种写法：JSON 对象串，或 `Referer=..&User-Agent=..` 这种 query 串。 */
+    private fun parseHeader(raw: String): Map<String, String> {
+        if (raw.isBlank()) return emptyMap()
+        val trimmed = raw.trim()
+        return runCatching {
+            if (trimmed.startsWith("{")) {
+                val obj = JSONObject(trimmed)
+                buildMap { obj.keys().forEach { k -> obj.optString(k).takeIf { it.isNotBlank() }?.let { put(k, it) } } }
+            } else {
+                trimmed.split("&").mapNotNull { pair ->
+                    val i = pair.indexOf('=')
+                    if (i <= 0) null else pair.substring(0, i) to pair.substring(i + 1)
+                }.toMap()
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun playStream(url: String, header: Map<String, String>, startMs: Long) {
+        val exo = player ?: return
+        streamHeader = header
+        val dataSource = DefaultHttpDataSource.Factory()
+            .setUserAgent(UA)
+            .setAllowCrossProtocolRedirects(true)
+            .setDefaultRequestProperties(header)
+        val item = MediaItem.Builder().setUri(url).build()
+        // ExoPlayer 靠后缀猜流类型，采集源的 HLS 地址常常没有 .m3u8，猜错就是 UnrecognizedInputFormat。
+        // 这里按形态直接建对应的 MediaSource，不让它猜。
+        val isHls = url.contains("m3u8", true) ||
+            url.substringBefore('?').lowercase().let { it.endsWith(".m3u") || it.endsWith(".m3u8") }
+        val source: MediaSource = if (isHls) {
+            HlsMediaSource.Factory(dataSource).createMediaSource(item)
+        } else {
+            ProgressiveMediaSource.Factory(dataSource).createMediaSource(item)
+        }
+        exo.setMediaSource(source, startMs.coerceAtLeast(0L))
         exo.prepare()
         exo.playWhenReady = true
     }
 
-    /** 抓分享页 HTML，取出真实播放地址；很多站点要求带浏览器 UA 才肯回页面。 */
-    private suspend fun resolveStream(pageUrl: String): String? {
-        val html = CmsClient().raw(
-            pageUrl,
-            mapOf(
-                "User-Agent" to MOBILE_UA,
-                "Referer" to pageUrl
+    private fun autoNext() {
+        val session = sessionState.value ?: return
+        val episodes = session.lines.getOrNull(lineIndexState.intValue)?.episodes.orEmpty()
+        if (episodeIndexState.intValue + 1 < episodes.size) {
+            openEpisode(lineIndexState.intValue, episodeIndexState.intValue + 1)
+        } else {
+            errorText.value = "这一线路已经播完最后一集，可在「更多」里换线路"
+        }
+    }
+
+    /** 换源：拿该源自己的 id 重新拉详情，成功才切换，避免切过去变成空列表。 */
+    private fun switchSource(source: SessionSource) {
+        val session = sessionState.value ?: return
+        val site = source.site.toSite()
+        sheet.value = null
+        resolving.value = true
+        errorText.value = null
+        lifecycleScope.launch {
+            val detail = runCatching { CmsClient().detail(site, source.vodId) }.getOrNull()
+            val lines = detail?.let { PlayParser.lines(it, site.api) }.orEmpty()
+            resolving.value = false
+            if (lines.isEmpty()) {
+                errorText.value = "「${source.site.name}」这个源没有可用线路，换别的源试试"
+                return@launch
+            }
+            sessionState.value = session.copy(
+                site = SessionSite.of(site),
+                vodId = source.vodId,
+                lines = lines,
+                lineIndex = 0,
+                episodeIndex = 0
             )
+            openEpisode(0, 0, 0L)
+        }
+    }
+
+    /** 切线路：换线路的第 1 集，不继承上一线路的进度（集数经常对不上）。 */
+    private fun switchLine(index: Int) {
+        sheet.value = null
+        openEpisode(index, 0, 0L)
+    }
+
+    private fun startTicker() {
+        ticker?.cancel()
+        ticker = lifecycleScope.launch {
+            while (true) {
+                val exo = player
+                if (exo != null) {
+                    posMs.longValue = exo.currentPosition.coerceAtLeast(0L)
+                    val d = exo.duration
+                    if (d > 0) durMs.longValue = d
+                }
+                kotlinx.coroutines.delay(500)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ 进度落库
+
+    private fun rememberCurrent() {
+        val session = sessionState.value ?: return
+        val base = entry ?: return
+        val episode = session.lines.getOrNull(lineIndexState.intValue)
+            ?.episodes?.getOrNull(episodeIndexState.intValue) ?: return
+        entry = base.copy(
+            vodId = session.vodId.ifBlank { base.vodId },
+            name = session.vodName.ifBlank { base.name },
+            lineIndex = lineIndexState.intValue,
+            lineName = session.lines.getOrNull(lineIndexState.intValue)?.name.orEmpty(),
+            episodeIndex = episodeIndexState.intValue,
+            episodeName = episode.name,
+            episodeUrl = episode.url
         )
-        return PlayParser.extractStream(html)
     }
 
-    /**
-     * 采集源给的播放地址大多是 HLS 播放列表，但**URL 常常没有 `.m3u8` 后缀**
-     * （`https://xx/20260101/abc/index.m3u8` 少数，`https://xx/play/xxx` 多数），
-     * `MediaItem.fromUri` 靠后缀猜类型，猜不到就按 progressive 走，
-     * 于是 ExoPlayer 抛出 `UnrecognizedInputFormatException: None of the available extractors ...`，
-     * 用户看到的就是一块黑屏 + 00:00。
-     *
-     * 这里不猜：凡是播放列表形态的地址直接标 MIME，让 DefaultMediaSourceFactory 走 HlsMediaSource。
-     */
-    private fun mediaItemFor(url: String): MediaItem {
-        val path = url.substringBefore('?').substringBefore('#').lowercase()
-        val mime = when {
-            path.endsWith(".m3u8") || path.endsWith(".m3u") || url.contains("m3u8", true) ->
-                MimeTypes.APPLICATION_M3U8
-            path.endsWith(".mpd") -> MimeTypes.APPLICATION_MPD
-            else -> null
-        }
-        return MediaItem.Builder()
-            .setUri(url)
-            .apply { if (mime != null) setMimeType(mime) }
-            .build()
-    }
-
-    @Composable
-    private fun PlayerScreen(exo: ExoPlayer, title: String) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        player = exo
-                        useController = true
-                        controllerShowTimeoutMs = 3000
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
-            if (title.isNotBlank()) {
-                Text(
-                    text = title,
-                    color = Color(0x99FFFFFF),
-                    fontSize = 13.sp,
-                    modifier = Modifier.align(Alignment.TopStart).padding(24.dp)
-                )
-            }
-            val err = errorText.value
-            if (!err.isNullOrBlank()) {
-                Text(
-                    text = "播放失败：$err",
-                    color = Color(0xFFFF9E80),
-                    fontSize = 13.sp,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(24.dp)
-                )
-            }
-            if (resolving.value) {
-                Text(
-                    text = "正在解析播放地址…",
-                    color = Color(0xCCFFFFFF),
-                    fontSize = 13.sp,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(24.dp)
-                )
-            }
-        }
-    }
-
-    /** 播放进度落库：暂停、退出都会被记录，回来就能续播。 */
     private fun persistProgress() {
         val exo = player ?: return
         val base = entry ?: return
         val position = exo.currentPosition.coerceAtLeast(0L)
         val duration = exo.duration.takeIf { it > 0L } ?: base.durationMs
         if (position <= 0L && duration <= 0L) return
-        val updated = base.copy(
-            positionMs = position,
-            durationMs = duration,
-            updatedAt = System.currentTimeMillis()
+        Library.upsertHistory(
+            applicationContext,
+            base.copy(
+                positionMs = position,
+                durationMs = duration,
+                updatedAt = System.currentTimeMillis()
+            )
         )
-        Library.upsertHistory(applicationContext, updated)
-        entry = updated
-        saved = true
+        entry = base.copy(positionMs = position, durationMs = duration)
     }
 
     override fun onPause() {
@@ -189,20 +368,395 @@ class PlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (!saved) persistProgress()
+        persistProgress()
+        ticker?.cancel()
         player?.release()
         player = null
         super.onDestroy()
+    }
+
+    // ------------------------------------------------------------------ UI
+
+    @Composable
+    private fun PlayerUi(exo: ExoPlayer) {
+        val session = sessionState.value
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        player = exo
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setShutterBackgroundColor(android.graphics.Color.BLACK)
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+                update = { view ->
+                    view.resizeMode = when (scaleState.intValue) {
+                        1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+                }
+            )
+
+            // 点空白处显隐控制层（影视仓同样的交互：5 秒无操作自动收起）
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clickable {
+                        showControls.value = !showControls.value
+                    }
+            )
+
+            if (showControls.value) {
+                Column(Modifier.fillMaxSize()) {
+                    TopBar(session)
+                    Spacer(Modifier.weight(1f))
+                    BottomBar(session)
+                }
+            }
+
+            val err = errorText.value
+            if (!err.isNullOrBlank()) {
+                Column(
+                    Modifier
+                        .align(Alignment.Center)
+                        .background(Color(0xCC000000), RoundedCornerShape(10.dp))
+                        .padding(20.dp)
+                        .fillMaxWidth(0.8f)
+                ) {
+                    Text("播放失败：$err", color = Color(0xFFFFB199), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    if (trailText.value.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(trailText.value, color = Color(0xFFBFBFBF), fontSize = 12.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(onClick = { openEpisode(lineIndexState.intValue, episodeIndexState.intValue, posMs.longValue) }) {
+                            Text("重试", color = Color.White, fontSize = 13.sp)
+                        }
+                        OutlinedButton(onClick = { sheet.value = "更多" }) {
+                            Text("换线路", color = Color.White, fontSize = 13.sp)
+                        }
+                        if ((session?.sources?.size ?: 0) > 0) {
+                            OutlinedButton(onClick = { sheet.value = "换源" }) {
+                                Text("换源", color = Color.White, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
+            } else if (resolving.value) {
+                Text(
+                    "正在解析播放地址…",
+                    color = Color(0xDDFFFFFF),
+                    fontSize = 13.sp,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(24.dp)
+                )
+            }
+
+            when (sheet.value) {
+                "选集" -> EpisodeSheet(session)
+                "倍速" -> SpeedSheet()
+                "换源" -> SourceSheet(session)
+                "更多" -> MoreSheet(session)
+            }
+        }
+    }
+
+    @Composable
+    private fun TopBar(session: PlayerSession?) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color(0x00000000))))
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    titleState.value,
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                val line = session?.lines?.getOrNull(lineIndexState.intValue)?.name.orEmpty()
+                Text(
+                    listOfNotNull(
+                        session?.site?.name?.takeIf { it.isNotBlank() }?.let { "源：$it" },
+                        line.takeIf { it.isNotBlank() }?.let { "线路：$it" },
+                        "倍速×${trimSpeed(speedState.floatValue)}"
+                    ).joinToString("　"),
+                    color = Color(0xCCEAEAEA),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(clockOfDay(), color = Color(0xCCEAEAEA), fontSize = 12.sp)
+        }
+    }
+
+    @Composable
+    private fun BottomBar(session: PlayerSession?) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color(0x00000000), Color(0xE6000000))))
+                .padding(horizontal = 24.dp, vertical = 14.dp)
+        ) {
+            Slider(
+                value = if (durMs.longValue > 0) (posMs.longValue.toFloat() / durMs.longValue).coerceIn(0f, 1f) else 0f,
+                onValueChange = { fraction ->
+                    val exo = player
+                    if (exo != null && durMs.longValue > 0) {
+                        posMs.longValue = (durMs.longValue * fraction).toLong()
+                        exo.seekTo(posMs.longValue)
+                    }
+                },
+                colors = SliderDefaults.colors(
+                    thumbColor = Color(0xFFF3C767),
+                    activeTrackColor = Color(0xFFF3C767),
+                    inactiveTrackColor = Color(0x66FFFFFF)
+                )
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(clock(posMs.longValue), color = Color.White, fontSize = 12.sp)
+                Text(" / ${clock(durMs.longValue)}", color = Color(0x99FFFFFF), fontSize = 12.sp)
+                Spacer(Modifier.weight(1f))
+                if (trailText.value.isNotBlank()) {
+                    Text(trailText.value, color = Color(0xAA9FB08A), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PlayerChip("上一集") {
+                    if (episodeIndexState.intValue > 0) openEpisode(lineIndexState.intValue, episodeIndexState.intValue - 1)
+                    else errorText.value = "已经是第一集"
+                }
+                PlayerChip(if (playing.value) "暂停" else "播放") {
+                    val exo = player ?: return@PlayerChip
+                    if (exo.isPlaying) exo.pause() else exo.play()
+                }
+                PlayerChip("下一集") { autoNext() }
+                PlayerChip("选集 ${episodeIndexState.intValue + 1}/${session?.lines?.getOrNull(lineIndexState.intValue)?.episodes?.size ?: 0}") {
+                    sheet.value = "选集"
+                }
+                PlayerChip("倍速 ×${trimSpeed(speedState.floatValue)}") { sheet.value = "倍速" }
+                PlayerChip("比例 ${scaleName(scaleState.intValue)}") {
+                    scaleState.intValue = (scaleState.intValue + 1) % 3
+                }
+                if ((session?.sources?.size ?: 0) > 1) {
+                    PlayerChip("换源") { sheet.value = "换源" }
+                }
+                PlayerChip("更多") { sheet.value = "更多" }
+            }
+        }
+    }
+
+    @Composable
+    private fun PlayerChip(label: String, onClick: () -> Unit) {
+        OutlinedButton(
+            onClick = onClick,
+            border = BorderStroke(1.dp, Color(0x66FFFFFF)),
+            shape = RoundedCornerShape(8.dp)
+        ) {
+            Text(label, color = Color.White, fontSize = 13.sp, maxLines = 1)
+        }
+    }
+
+    @Composable
+    private fun SheetShell(title: String, content: @Composable () -> Unit) {
+        Dialog(onDismissRequest = { sheet.value = null }) {
+            Column(
+                Modifier
+                    .background(Color(0xF0141414), RoundedCornerShape(14.dp))
+                    .padding(20.dp)
+                    .heightIn(max = 520.dp)
+            ) {
+                Text(title, color = Color(0xFFF3C767), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(12.dp))
+                content()
+            }
+        }
+    }
+
+    @Composable
+    private fun EpisodeSheet(session: PlayerSession?) {
+        val episodes = session?.lines?.getOrNull(lineIndexState.intValue)?.episodes.orEmpty()
+        SheetShell("选集 · ${session?.lines?.getOrNull(lineIndexState.intValue)?.name.orEmpty()}（${episodes.size}）") {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                episodes.indices.chunked(4).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { index ->
+                            val selected = index == episodeIndexState.intValue
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .padding(vertical = 3.dp)
+                                    .background(
+                                        if (selected) Color(0xFFF3C767) else Color(0xFF232323),
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable {
+                                        sheet.value = null
+                                        openEpisode(lineIndexState.intValue, index, 0L)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    episodes[index].name.ifBlank { "第${index + 1}集" },
+                                    color = if (selected) Color(0xFF17130E) else Color(0xFFEAEAEA),
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        // 末行不足 4 个时补齐，避免按钮被拉宽
+                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun SpeedSheet() {
+        val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f)
+        SheetShell("倍速") {
+            Column {
+                speeds.forEach { value ->
+                    Text(
+                        "×${trimSpeed(value)}",
+                        color = if (speedState.floatValue == value) Color(0xFFF3C767) else Color(0xFFEAEAEA),
+                        fontSize = 15.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                speedState.floatValue = value
+                                player?.setPlaybackSpeed(value)
+                                sheet.value = null
+                            }
+                            .padding(vertical = 10.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun MoreSheet(session: PlayerSession?) {
+        val lines = session?.lines.orEmpty()
+        SheetShell("线路 / 源") {
+            Column {
+                lines.forEachIndexed { index, line ->
+                    val selected = index == lineIndexState.intValue
+                    Text(
+                        "线路 ${index + 1}　${line.name.ifBlank { "未命名" }}　(${line.episodes.size} 集)",
+                        color = if (selected) Color(0xFFF3C767) else Color(0xFFEAEAEA),
+                        fontSize = 14.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { switchLine(index) }
+                            .padding(vertical = 9.dp)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "源：${session?.site?.name.orEmpty()}（${session?.site?.type?.let { "type $it" }.orEmpty()}）",
+                    color = Color(0xFF9A9A9A), fontSize = 12.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = {
+                        sheet.value = null
+                        openEpisode(lineIndexState.intValue, episodeIndexState.intValue, posMs.longValue)
+                    }) { Text("重试当前集", color = Color.White, fontSize = 13.sp) }
+                    if ((session?.sources?.size ?: 0) > 0) {
+                        OutlinedButton(onClick = { sheet.value = "换源" }) {
+                            Text("换源", color = Color.White, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun SourceSheet(session: PlayerSession?) {
+        val sources = session?.sources.orEmpty()
+        SheetShell("换源（${sources.size}）") {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                sources.forEach { source ->
+                    val current = source.site.key == session?.site?.key
+                    Text(
+                        (if (current) "● " else "○ ") + source.site.name,
+                        color = if (current) Color(0xFFF3C767) else Color(0xFFEAEAEA),
+                        fontSize = 15.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { if (!current) switchSource(source) }
+                            .padding(vertical = 11.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ 小工具
+
+    private fun clock(ms: Long): String {
+        val total = (ms / 1000).coerceAtLeast(0)
+        val h = total / 3600
+        val m = (total % 3600) / 60
+        val s = total % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+    }
+
+    private fun clockOfDay(): String {
+        val c = java.util.Calendar.getInstance()
+        return "%02d:%02d".format(c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE))
+    }
+
+    private fun trimSpeed(v: Float): String =
+        if (v == v.toInt().toFloat()) v.toInt().toString() else v.toString()
+
+    private fun scaleName(v: Int): String = when (v) {
+        1 -> "填充"
+        2 -> "拉伸"
+        else -> "适应"
+    }
+
+    private fun decodeParses(raw: String?): List<ParseApi> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val url = o.optString("url")
+                if (!url.startsWith("http")) null else ParseApi(
+                    name = o.optString("name").ifBlank { "解析" },
+                    type = o.optInt("type", 0),
+                    url = url,
+                    ext = o.optString("ext")
+                )
+            }
+        }.getOrDefault(emptyList())
     }
 
     companion object {
         const val EXTRA_URL = "url"
         const val EXTRA_TITLE = "title"
         const val EXTRA_PROGRESS = "progress"
-
-        /** 分享页多半按 UA 分流，用移动端 UA 拿到的是同一份页面，体积更小。 */
-        private const val MOBILE_UA =
-            "Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) " +
+        const val EXTRA_SESSION = "session"
+        const val EXTRA_PARSES = "parses"
+        private const val TAG = "CineWallPlayer"
+        private const val UA =
+            "Mozilla/5.0 (Linux; Android 13; SM-A536B) AppleWebKit/537.36 (KHTML, like Gecko) " +
                 "Chrome/120.0.0.0 Mobile Safari/537.36"
     }
 }
