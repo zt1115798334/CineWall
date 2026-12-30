@@ -55,13 +55,38 @@ fun WallScreen(state: AppState) {
             )
         }
 
-        if (state.rows.isEmpty()) {
+        if (state.rows.isEmpty() && state.history.isEmpty()) {
             EmptyWall(state)
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 40.dp)
             ) {
+                if (state.history.isNotEmpty()) {
+                    item {
+                        Row(
+                            modifier = Modifier.padding(start = 40.dp, top = 6.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("继续观看", color = Gold, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.width(10.dp))
+                            Text("${state.history.size} 条", color = TextDim, fontSize = 12.sp)
+                        }
+                    }
+                    item {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 40.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            items(state.history) { entry ->
+                                PosterCard(
+                                    vod = entry.toVod().copy(remarks = entry.progressText()),
+                                    width = 158.dp
+                                ) { state.resume(entry) }
+                            }
+                        }
+                    }
+                }
                 items(state.rows) { row ->
                     WallRowBlock(row) { vod -> state.openDetail(vod, row.site) }
                 }
@@ -91,6 +116,9 @@ private fun Header(state: AppState) {
         Spacer(Modifier.width(16.dp))
         TextButton(onClick = { state.navigate(Screen.Search) }) {
             Text("搜索", color = Gold, fontSize = 14.sp)
+        }
+        TextButton(onClick = { state.navigate(Screen.Library) }) {
+            Text("收藏 · 历史", color = Gold, fontSize = 14.sp)
         }
         TextButton(onClick = { state.navigate(Screen.Config) }) {
             Text("资源设置", color = Gold, fontSize = 14.sp)

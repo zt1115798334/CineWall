@@ -6,7 +6,7 @@
 - 首屏就是横向多行海报墙，遥控器焦点放大、沉浸式详情背景；
 - 详情页直接给线路与选集，点开即播（Media3 ExoPlayer）。
 
-## 当前版本（v0.2.0）已实现
+## 当前版本（v0.3.0）已实现
 
 | 能力 | 说明 |
 | --- | --- |
@@ -16,15 +16,19 @@
 | 分类页 | 站点胶囊进入分类浏览，分类胶囊切换，6 列网格 + 滚动到底自动翻页（按去重增量判断是否到底） |
 | 跨站搜索 | 并发查全部可搜索站点，按「标题归一化 + 年份」去重，优先保留有海报的源 |
 | 沉浸式详情 | 海报满屏模糊 + 纵向/横向渐变压暗 + 前景信息卡 |
+| 收藏 | 详情页「☆ 收藏」切换，「收藏 · 历史」页横向展示，点击回详情 |
+| 继续观看 | 播放器在 `onPause/onDestroy` 落库进度（线路、集数、集名、集地址、毫秒位），影视墙首行与详情页都能一键续播 |
 | 播放 | `vod_play_from` / `vod_play_url` 按 `$$$`、`#`、`$` 解析线路与选集，Media3 播放 |
-| 存储 | 资源接口地址、增强服务地址持久化到 SharedPreferences |
+| 存储 | 配置 + 收藏 + 历史统一存 SharedPreferences（JSON），不引 Room/KSP |
+
+进度说明：历史记录保留**最近 100 条**，同一部片只留一条（按 `siteKey + vodId` 覆盖）；续播时若源站直链已过期，会提示回详情重新选线路。
 
 ## 尚未实现（路线图）
 
-1. 收藏 / 历史 / 继续观看
-2. 增强服务：`/api/v1/tvbox/wall` 整墙聚合 + TMDB backdrop/评分 + 海报缓存代理
-3. `type 3` jar spider（`DexClassLoader` 加载 `com.github.catvod.crawler.Spider`）
-4. 搜索分页（当前每站只取第 1 页）
+1. 增强服务：`/api/v1/tvbox/wall` 整墙聚合 + TMDB backdrop/评分 + 海报缓存代理
+2. `type 3` jar spider（`DexClassLoader` 加载 `com.github.catvod.crawler.Spider`）
+3. 搜索分页（当前每站只取第 1 页）
+4. 播放解析接口（pars）：非直链源需要 jx 解析
 
 ## 构建
 
@@ -77,13 +81,15 @@ app/src/main/java/com/cinewall/tv/
 │   ├── WallLoader.kt      # 影视墙数据装配（并发）+ 分类表
 │   ├── SearchLoader.kt    # 跨站搜索与去重
 │   ├── PlayParser.kt      # $$$ / # / $ 播放结构解析
+│   ├── Library.kt         # 收藏与历史（StoredSite/FavoriteEntry/HistoryEntry）
 │   └── Store.kt           # 地址持久化
 └── ui/
     ├── Theme.kt           # 暗色 + 金色点缀
     ├── Components.kt      # 海报卡 + 胶囊按钮（三屏共用）
-    ├── WallScreen.kt      # 海报墙
+    ├── WallScreen.kt      # 海报墙（含「继续观看」首行）
     ├── CategoryScreen.kt  # 分类网格 + 翻页
     ├── SearchScreen.kt    # 跨站搜索
-    ├── DetailScreen.kt    # 沉浸式详情
+    ├── LibraryScreen.kt   # 收藏 · 观看记录
+    ├── DetailScreen.kt    # 沉浸式详情 + 收藏/续播
     └── ConfigScreen.kt    # 资源设置
 ```

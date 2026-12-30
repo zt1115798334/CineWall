@@ -8,6 +8,7 @@ import com.cinewall.tv.ui.CategoryScreen
 import com.cinewall.tv.ui.CineWallTheme
 import com.cinewall.tv.ui.ConfigScreen
 import com.cinewall.tv.ui.DetailScreen
+import com.cinewall.tv.ui.LibraryScreen
 import com.cinewall.tv.ui.SearchScreen
 import com.cinewall.tv.ui.WallScreen
 
@@ -29,6 +30,7 @@ class MainActivity : ComponentActivity() {
                     Screen.Detail -> DetailScreen(state)
                     Screen.Category -> CategoryScreen(state)
                     Screen.Search -> SearchScreen(state)
+                    Screen.Library -> LibraryScreen(state)
                 }
             }
         }
@@ -37,6 +39,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         applyLaunchConfig(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 播放器退出时把进度写进了 SharedPreferences，这里刷新一次供「继续观看」使用
+        if (::state.isInitialized) state.reloadLibrary()
     }
 
     /**

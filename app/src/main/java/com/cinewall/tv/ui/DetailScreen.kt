@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,6 +55,8 @@ fun DetailScreen(state: AppState) {
 
     val lines = remember(vod.id, vod.playFrom, vod.playUrl) { PlayParser.lines(vod, site.api) }
     var lineIndex by remember(vod.id) { mutableStateOf(0) }
+    val isFavorite = state.isFavorite(vod, site)
+    val resumeEntry = state.historyFor(vod, site)
 
     Box(Modifier.fillMaxSize().background(Bg)) {
         // 沉浸式背景：源站竖版海报撑满 + 强模糊 + 多层渐变压暗
@@ -79,14 +81,14 @@ fun DetailScreen(state: AppState) {
             )
         )
 
-        Column(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 40.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 36.dp)) {
             Row(Modifier.fillMaxWidth()) {
                 AsyncImage(
                     model = vod.pic,
                     contentDescription = vod.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .width(200.dp)
+                        .width(196.dp)
                         .aspectRatio(2f / 3f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(CardBg)
@@ -127,13 +129,21 @@ fun DetailScreen(state: AppState) {
                         color = Color(0xFFC2C2CC),
                         fontSize = 13.sp,
                         lineHeight = 21.sp,
-                        maxLines = 5,
+                        maxLines = 4,
                         overflow = TextOverflow.Ellipsis
                     )
+
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Pill(if (isFavorite) "★ 已收藏" else "☆ 收藏") { state.toggleFavorite(vod, site) }
+                        if (resumeEntry != null) {
+                            Pill("▶ 继续 ${resumeEntry.progressText()}") { state.resume(resumeEntry) }
+                        }
+                    }
                 }
             }
 
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(22.dp))
 
             val selectedLine = lines.getOrNull(lineIndex) ?: lines.firstOrNull()
             if (selectedLine == null) {
@@ -148,14 +158,14 @@ fun DetailScreen(state: AppState) {
                         LineChip(line.name, index == lineIndex) { lineIndex = index }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
                 LazyRow(
                     contentPadding = PaddingValues(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(selectedLine.episodes) { episode ->
+                    itemsIndexed(selectedLine.episodes) { index, episode ->
                         EpisodeChip(episode.name) {
-                            state.play(episode.url, "${vod.name} ${episode.name}".trim())
+                            state.play(vod, site, selectedLine, lines.indexOf(selectedLine), episode, index)
                         }
                     }
                 }

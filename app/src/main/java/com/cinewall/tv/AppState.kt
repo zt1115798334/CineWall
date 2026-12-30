@@ -7,9 +7,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.cinewall.tv.data.CmsClient
 import com.cinewall.tv.data.ConfigLoader
+import com.cinewall.tv.data.Episode
+import com.cinewall.tv.data.FavoriteEntry
+import com.cinewall.tv.data.HistoryEntry
+import com.cinewall.tv.data.Library
+import com.cinewall.tv.data.PlayLine
 import com.cinewall.tv.data.SearchLoader
 import com.cinewall.tv.data.SourcedVod
 import com.cinewall.tv.data.Store
+import com.cinewall.tv.data.StoredSite
 import com.cinewall.tv.data.TvSite
 import com.cinewall.tv.data.Vod
 import com.cinewall.tv.data.VodClass
@@ -26,6 +32,7 @@ sealed interface Screen {
     data object Detail : Screen
     data object Category : Screen
     data object Search : Screen
+    data object Library : Screen
 }
 
 /**
@@ -109,12 +116,26 @@ class AppState(private val context: Context) {
     var searchInfo by mutableStateOf("输入关键词后按搜索，会并发查询全部站点并跨站去重")
         private set
 
+    // ------------------------------------------------------------ 收藏 / 历史
+
+    var favorites by mutableStateOf(Library.favorites(context))
+        private set
+
+    var history by mutableStateOf(Library.history(context))
+        private set
+
     fun navigate(target: Screen) {
         screen = target
     }
 
     fun boot() {
         if (configUrl.isNotBlank()) load()
+    }
+
+    /** 从播放器返回后刷新历史（进度是在播放器里落库的）。 */
+    fun reloadLibrary() {
+        favorites = Library.favorites(context)
+        history = Library.history(context)
     }
 
     fun saveConfig(url: String, server: String) {
@@ -165,15 +186,6 @@ class AppState(private val context: Context) {
                 .onSuccess { detail -> if (detail != null) current = detail }
             detailLoading = false
         }
-    }
-
-    fun play(url: String, title: String) {
-        if (url.isBlank()) return
-        val intent = Intent(context, PlayerActivity::class.java)
-            .putExtra(PlayerActivity.EXTRA_URL, url)
-            .putExtra(PlayerActivity.EXTRA_TITLE, title)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
     }
 
     // ------------------------------------------------------------ 分类浏览
@@ -259,5 +271,95 @@ class AppState(private val context: Context) {
             }
             searchLoading = false
         }
+    }
+
+    // ------------------------------------------------------------ 播放
+
+    fun play(vod: Vod, site: TvSite, line: PlayLine, lineIndex: Int, episode: Episode, episodeIndex: Int, startMs: Long = 0L) {
+        if (episode.url.isBlank()) return
+        val entry = HistoryEntry(
+            site = StoredSite.of(site),
+            vodId = vod.id,
+            name = vod.name,
+            pic = vod.pic,
+            remarks = vod.remarks,
+            year = vod.year,
+            lineIndex = lineIndex,
+            lineName = line.name,
+            episodeIndex = episodeIndex,
+            episodeName = episode.name,
+            episodeUrl = episode.url,
+            positionMs = startMs,
+            durationMs = 0L,
+            updatedAt = System.currentTimeMillis()
+        )
+        launchPlayer(episode.url, "${vod.name} ${episode.name}".trim(), entry)
+    }
+
+    /** 从历史里直接续播（URL 可能过期，过期就提示回详情重选线路）。 */
+    fun resume(entry: HistoryEntry) {
+        if (entry.episodeUrl.isBlank()) {
+            status = "这条记录没有可用地址，请进详情重新选择线路"
+            return
+        }
+        launchPlayer(
+            entry.episodeUrl,
+            "${entry.name} ${entry.episodeName}".trim(),
+            entry.copy(updatedAt = System.currentTimeMillis())
+        )
+    }
+
+    private fun launchPlayer(url: String, title: String, entry: HistoryEntry) {
+        val intent = Intent(context, PlayerActivity::class.java)
+            .putExtra(PlayerActivity.EXTRA_URL, url)
+            .putExtra(PlayerActivity.EXTRA_TITLE, title)
+            .putExtra(PlayerActivity.EXTRA_PROGRESS, Library.entryToJson(entry))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    }
+
+    // ------------------------------------------------------------ 收藏 / 历史
+
+    fun isFavorite(vod: Vod?, site: TvSite?): Boolean {
+        if (vod == null || site == null) return false
+        return favorites.any { it.site.key == site.key && it.vodId == vod.id }
+    }
+
+    fun toggleFavorite(vod: Vod, site: TvSite) {
+        val existing = favorites.firstOrNull { it.site.key == site.key && it.vodId == vod.id }
+        favorites = if (existing != null) {
+            favorites - existing
+        } else {
+            listOf(
+                FavoriteEntry(
+                    site = StoredSite.of(site),
+                    vodId = vod.id,
+                    name = vod.name,
+                    pic = vod.pic,
+                    remarks = vod.remarks,
+                    year = vod.year,
+                    addedAt = System.currentTimeMillis()
+                )
+            ) + favorites
+        }
+        Library.saveFavorites(context, favorites)
+    }
+
+    fun historyFor(vod: Vod?, site: TvSite?): HistoryEntry? {
+        if (vod == null || site == null) return null
+        return history.firstOrNull { it.site.key == site.key && it.vodId == vod.id }
+    }
+
+    fun removeHistory(entry: HistoryEntry) {
+        history = Library.removeHistory(context, entry.site.key, entry.vodId)
+    }
+
+    fun clearHistory() {
+        history = Library.clearHistory(context)
+    }
+
+    fun removeFavorite(entry: FavoriteEntry) {
+        favorites = favorites - entry
+        Library.saveFavorites(context, favorites)
     }
 }
