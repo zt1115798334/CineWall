@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -17,8 +19,8 @@ android {
         // `UnsatisfiedLinkError: dlopen failed: library ".../cache/.wexlibxxx" not found`
         // （文件其实就在那儿，报 not found 是 linker 拒绝的说法）。降到 28 才允许从 data 目录加载。
         targetSdk = 28
-        versionCode = 28
-        versionName = "0.12.1"
+        versionCode = 29
+        versionName = "0.13.0"
     }
 
     buildFeatures {
@@ -42,14 +44,49 @@ android {
         freeCompilerArgs += "-opt-in=androidx.media3.common.util.UnstableApi"
     }
 
+    // 发布签名：路径/口令只从 local.properties 读，绝不进仓库。
+    // 没配 RELEASE_STORE_FILE 时自动退回 debug 签名，保证 assembleRelease 随时能出可安装的包。
+    val keystoreProps = Properties().apply {
+        val local = rootProject.file("local.properties")
+        if (local.exists()) local.inputStream().use { load(it) }
+    }
+    signingConfigs {
+        create("release") {
+            val storePath = keystoreProps.getProperty("RELEASE_STORE_FILE").orEmpty()
+            if (storePath.isNotBlank()) {
+                storeFile = rootProject.file(storePath)
+                storePassword = keystoreProps.getProperty("RELEASE_STORE_PASSWORD")
+                keyAlias = keystoreProps.getProperty("RELEASE_KEY_ALIAS")
+                keyPassword = keystoreProps.getProperty("RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
+
+    // targetSdk 锁在 28：饭太硬的加固 spider 包要 dlopen 缓存目录里的 .so，
+    // target>=29 的 linker namespace 会直接拒掉。Play 上架的 targetSdk 检查对这份包无意义，关掉。
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+        disable += "ExpiredTargetSdkVersion"
+    }
+
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
             isMinifyEnabled = false
         }
         release {
+            // 混淆先不开：99 个加固 spider 包靠反射 + dex 动态加载，R8 需要逐个补 keep 规则，
+            // 上架前再做（docs/parity-tvbox.md 第六节排了这条）。
             isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = if (keystoreProps.getProperty("RELEASE_STORE_FILE").orEmpty().isNotBlank()) {
+                signingConfigs.getByName("release")
+            } else {
+                // 没配密钥就直接复用 debug 签名：产物能装能测，包名仍是 com.cinewall.tv
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

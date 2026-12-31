@@ -50,8 +50,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.upstream.BandwidthMeter
@@ -108,6 +111,8 @@ class PlayerActivity : ComponentActivity() {
     private val bandwidthBps = mutableLongStateOf(0L)
     /** 单集循环：看片头/片尾细节时不想让它自动跳下一集。 */
     private val looping = mutableStateOf(false)
+    /** 当前可切换的轨道（音轨/字幕）：ExoPlayer 解出轨道才有内容，点开弹层时读它。 */
+    private val tracksState = mutableStateOf<Tracks?>(null)
     private val scaleState = mutableIntStateOf(0)
     private val posMs = mutableLongStateOf(0L)
     private val durMs = mutableLongStateOf(0L)
@@ -328,6 +333,79 @@ class PlayerActivity : ComponentActivity() {
         openEpisode(index, 0, 0L)
     }
 
+    /**
+     * 音轨/字幕列表：直接读 ExoPlayer 解出来的轨道。
+     * 网盘 4K 线路常常内嵌两三条音轨和一堆字幕，选不了就等于这功能不存在——
+     * 影视仓也是靠一个个轨道 chip 让用户自己点，这里做同一件事。
+     */
+    @Composable
+    private fun TrackSection(tracks: Tracks?, type: Int) {
+        val isAudio = type == C.TRACK_TYPE_AUDIO
+        val groups = tracks?.groups.orEmpty().filter { it.type == type }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            if (isAudio) "音轨" else "字幕",
+            color = Color(0xFFF3C767), fontSize = 13.sp, fontWeight = FontWeight.SemiBold
+        )
+        if (groups.isEmpty()) {
+            Text(
+                if (isAudio) "这条线路只带一路声音" else "这条线路没有内嵌字幕（外挂字幕下一版接）",
+                color = Color(0xFF8A8A8A), fontSize = 12.sp,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            return
+        }
+        if (!isAudio) {
+            val textDisabled = player?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true
+            Text(
+                (if (textDisabled) "○ " else "● ") + "关闭字幕",
+                color = Color(0xFFEAEAEA), fontSize = 13.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { setTextDisabled(true) }
+                    .padding(vertical = 5.dp)
+            )
+        }
+        groups.forEach { group ->
+            for (i in 0 until group.length) {
+                val format = group.getTrackFormat(i)
+                val label = listOfNotNull(
+                    format.label,
+                    format.language?.let { "语言 $it" },
+                    format.codecs?.substringBefore(",")
+                ).joinToString(" · ").ifBlank { "轨道 ${i + 1}" }
+                val selected = group.isTrackSelected(i)
+                Text(
+                    (if (selected) "● " else "○ ") + label,
+                    color = if (selected) Color(0xFFF3C767) else Color(0xFFEAEAEA),
+                    fontSize = 13.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { selectTrack(group, i) }
+                        .padding(vertical = 5.dp)
+                )
+            }
+        }
+    }
+
+    private fun selectTrack(group: Tracks.Group, trackIndex: Int) {
+        val exo = player ?: return
+        runCatching {
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+                .build()
+        }.onFailure { errorText.value = "切换轨道失败：${it.message}" }
+    }
+
+    private fun setTextDisabled(disabled: Boolean) {
+        val exo = player ?: return
+        runCatching {
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, disabled)
+                .build()
+        }.onFailure { errorText.value = "字幕开关失败：${it.message}" }
+    }
+
     /** 带宽估计转成人话：<1M 显示 kbps，避免出现「0.6 Mbps」这种还要心算的写法。 */
     private fun bandwidthText(): String {
         val bps = bandwidthBps.longValue
@@ -345,6 +423,7 @@ class PlayerActivity : ComponentActivity() {
                     posMs.longValue = exo.currentPosition.coerceAtLeast(0L)
                     val d = exo.duration
                     if (d > 0) durMs.longValue = d
+                    tracksState.value = runCatching { exo.currentTracks }.getOrNull()
                     val video = runCatching { exo.videoFormat }.getOrNull()
                     videoSize.value = if (video != null && video.width > 0 && video.height > 0) {
                         "${video.width}×${video.height}"
@@ -683,8 +762,8 @@ class PlayerActivity : ComponentActivity() {
     @Composable
     private fun MoreSheet(session: PlayerSession?) {
         val lines = session?.lines.orEmpty()
-        SheetShell("线路 / 源") {
-            Column {
+        SheetShell("线路 · 音轨 · 字幕") {
+            Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
                 lines.forEachIndexed { index, line ->
                     val selected = index == lineIndexState.intValue
                     Text(
@@ -702,6 +781,9 @@ class PlayerActivity : ComponentActivity() {
                     "源：${session?.site?.name.orEmpty()}（${session?.site?.type?.let { "type $it" }.orEmpty()}）",
                     color = Color(0xFF9A9A9A), fontSize = 12.sp
                 )
+                TrackSection(tracksState.value, C.TRACK_TYPE_AUDIO)
+                TrackSection(tracksState.value, C.TRACK_TYPE_TEXT)
+
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(onClick = {

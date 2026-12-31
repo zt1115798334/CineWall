@@ -82,7 +82,7 @@
 
 1. 直播（LivePlayActivity + EPG）与 `直播地址` 设置项；
 2. Drive 页（AList/WebDAV 挂载浏览、播放）；
-3. 字幕（外挂/在线搜）、音轨、分辨率与网速显示；
+3. ~~字幕（内嵌）/音轨~~、~~分辨率与网速显示~~；外挂字幕（在线 sub 接口）待接；
 4. 备份/恢复、崩溃页；
 5. FastSearch（边输边搜）、热搜榜。
 
@@ -94,8 +94,8 @@
 
 | 项目 | 为什么必须做 | 现状与建议 |
 |---|---|---|
-| **release 签名 + 混淆策略** | 现在只有 debug 包，`applicationId` 带 `.debug`，不能上分发 | 加 `signingConfigs` 从 `local.properties` 读 keystore；R8 只开 `shrinkResources`，spider 反射类必须加 keep 规则 |
-| **字幕 / 音轨** | 网盘 4K 线路常带内嵌多音轨与外挂字幕，电视上选不了就会被用户判为「残缺」 | media3 的 `SubtitleView` + `TrackSelectionDialog`；先做内嵌轨道切换，外挂 srt 排在后面 |
+| ~~release 签名 + 混淆策略~~ | 已做（0.13.0） | `signingConfigs` 从 `local.properties` 的 `RELEASE_*` 读 keystore，release 用正式包名 `com.cinewall.tv`；R8 暂关（99 个加固 spider 靠反射 + 动态 dex，逐类 keep 成本高，等混淆规则补齐再开） |
+| ~~字幕 / 音轨~~ | 已做内嵌（0.13.0） | 播放页「更多」里按 `Tracks.Group` 列音轨与字幕，`TrackSelectionOverride` 切换、`setTrackTypeDisabled` 关字幕；**外挂 srt/ass 未做**，下一步接 `SubtitleConfiguration` |
 | **解码方式（硬/软）与渲染方式** | 老盒子硬解 H.265 会黑屏，这是 TVBox 用户最常见的投诉 | `DefaultRenderersFactory.setEnableDecoderFallback(true)` + 设置项；软解需要另带 ffmpeg 扩展，包体会涨 30MB |
 | **直播 + EPG** | 影视仓用户一半时间在看直播 | 需要 `m3u/txt` 直播源解析 + EPG XMLTV，工作量大，建议单独立项 |
 | **Drive（AList/WebDAV）** | 影视仓的「网盘」页就是挂 alist | 现在只做了分享链接直解；AList 有 HTTP API，接起来比自研网盘协议便宜 |
