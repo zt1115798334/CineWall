@@ -40,6 +40,8 @@ import com.cinewall.tv.AppState
 import com.cinewall.tv.Screen
 import com.cinewall.tv.tag
 import com.cinewall.tv.data.HistoryEntry
+import com.cinewall.tv.data.TvSite
+import com.cinewall.tv.data.WallRow
 import com.cinewall.tv.data.Vod
 import kotlinx.coroutines.delay
 
@@ -67,7 +69,29 @@ fun WallScreen(state: AppState) {
     // 首次铺墙只定位一次（见下方 LaunchedEffect），续页不再打断滚动位置
     val locateOnce = remember { booleanArrayOf(false) }
 
-    Column(Modifier.fillMaxSize().background(Bg)) {
+    // 壁纸（设置里的「壁纸源」）：压到很暗垫在墙后面，只做氛围，不抢海报的注意力
+    Box(Modifier.fillMaxSize().background(Bg)) {
+        if (state.wallpaperUrl.isNotBlank()) {
+            coil.compose.AsyncImage(
+                model = state.wallpaperUrl,
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                alpha = 0.20f,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        WallBody(state, listState, rowRequests, locateOnce)
+    }
+}
+
+@Composable
+private fun WallBody(
+    state: AppState,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    rowRequests: MutableMap<Int, FocusRequester>,
+    locateOnce: BooleanArray
+) {
+    Column(Modifier.fillMaxSize()) {
         Header(state)
 
         if (state.loading) {
@@ -84,27 +108,44 @@ fun WallScreen(state: AppState) {
         } else {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val columns = wallColumns(maxWidth)
-                // 先按列数把每行的片切成「一屏一份」：每个 chunk 就是屏幕上的一行卡片
+                // 影视仓/FongMi 的首页是「全站混排一片连下去」，不是按站点分段的抽屉。
+                // flat 模式下先把所有站的货合成一条流（跨站同名并成一张卡，各源记进 sourceKeys），
+                // 再按列数切屏；点任意一张卡照样先进「这部片在哪些源」。
+                val flat = state.wallFlat
                 val historyChunks = remember(state.history, columns) { state.history.chunked(columns) }
-                val rowChunks = remember(state.rows, columns) { state.rows.map { it.items.chunked(columns) } }
+                val flatCells = remember(state.rows, flat) { if (flat) flattenRows(state.rows) else emptyList() }
+                val flatChunks = remember(flatCells, columns) { if (flat) flatCells.chunked(columns) else emptyList() }
+                // 非 flat 时按站点分行（保留旧动线：想按源铺开的人可以在设置里切回来）
+                val rowChunks = remember(state.rows, columns, flat) {
+                    if (flat) emptyList() else state.rows.map { it.items.chunked(columns) }
+                }
+                val flatRequests = remember { mutableMapOf<Int, FocusRequester>() }
 
                 // 只定位一次：带返回目标时定位到那一行，否则定位到顶。
                 // 续页（rows 变长）不能重跑，否则用户滚到底部触发加载后会被弹回第一行。
-                LaunchedEffect(state.rows.size, columns) {
+                LaunchedEffect(state.rows.size, columns, flat) {
                     if (state.rows.isEmpty()) { locateOnce[0] = false; return@LaunchedEffect }
                     val target = state.takeFocus(Screen.Wall.tag)
                     if (target == null && locateOnce[0]) return@LaunchedEffect
                     locateOnce[0] = true
-                    val index = state.rows.indexOfFirst { it.title == target?.rowKey }
-                        .takeIf { it >= 0 } ?: 0
-                    // 行不再是一个 item 而是一屏一个 item，偏移要按 chunk 数累加
+                    // 继续观看那一块永远在最上面，偏移先把它跨过去
                     var offset = 0
                     if (state.history.isNotEmpty()) offset += 1 + historyChunks.size
-                    for (i in 0 until index) offset += rowChunks.getOrNull(i)?.size ?: 0
-                    runCatching { listState.scrollToItem(offset) }
-                    delay(80)
-                    // 无论是否带着返回目标，都要把焦点落下来：电视上没有焦点环等于遥控器失灵
-                    rowRequests[index]?.let { runCatching { it.requestFocus() } }
+                    val index: Int
+                    if (flat) {
+                        // 从详情返回：按片名找回它落在第几屏，找不到就回顶
+                        val hit = target?.let { t -> flatChunks.indexOfFirst { ch -> ch.any { normName(it.second.name) == normName(t.rowKey) } } } ?: -1
+                        index = hit.coerceAtLeast(0)
+                        runCatching { listState.scrollToItem(offset + index) }
+                        delay(80)
+                        flatRequests[index]?.let { runCatching { it.requestFocus() } }
+                    } else {
+                        index = state.rows.indexOfFirst { it.title == target?.rowKey }.takeIf { it >= 0 } ?: 0
+                        for (i in 0 until index) offset += rowChunks.getOrNull(i)?.size ?: 0
+                        runCatching { listState.scrollToItem(offset) }
+                        delay(80)
+                        rowRequests[index]?.let { runCatching { it.requestFocus() } }
+                    }
                 }
 
                 // 滚到接近底部就自动续页：影视仓/FongMi 的首页是"无限下拉"，
@@ -138,7 +179,23 @@ fun WallScreen(state: AppState) {
                         }
                     }
 
-                    state.rows.forEachIndexed { rowIndex, row ->
+                    if (flat) {
+                        // 一屏一条 item：LazyColumn 只认 item/items，不能在外面直接 forEach，
+                        // 否则 GridRow 落在非 @Composable 上下文里编译不过。
+                        itemsIndexed(flatChunks, key = { i, _ -> "flat-$i" }) { chunkIndex, chunk ->
+                            val req = flatRequests.getOrPut(chunkIndex) { FocusRequester() }
+                            GridRow(
+                                items = chunk.map { it.second },
+                                columns = columns,
+                                firstFocus = req
+                            ) { vod ->
+                                // 卡上的 vod 已带上全部源站（sourceKeys），openSources 会先把它们摆出来
+                                val site = chunk.firstOrNull { it.second.id == vod.id && it.second.name == vod.name }?.first
+                                    ?: chunk.first().first
+                                state.openSources(vod, site, rowKey = vod.name, origin = Screen.Wall)
+                            }
+                        }
+                    } else state.rows.forEachIndexed { rowIndex, row ->
                         val chunks = rowChunks.getOrNull(rowIndex).orEmpty()
                         val firstCard = rowRequests.getOrPut(rowIndex) { FocusRequester() }
                         // key 一律走 uid（+行号兜底）：聚合行切成多屏后 site/title 完全相同
@@ -210,6 +267,9 @@ private fun Header(state: AppState) {
             TextButton(onClick = { state.sites.firstOrNull()?.let { state.openCategory(it) } }) {
                 Text("分类", color = Gold, fontSize = 14.sp)
             }
+        }
+        TextButton(onClick = { state.navigate(Screen.Live) }) {
+            Text("直播", color = Gold, fontSize = 14.sp)
         }
         TextButton(onClick = { state.navigate(Screen.Search) }) {
             Text("搜索", color = Gold, fontSize = 14.sp)
@@ -297,6 +357,49 @@ private fun HistoryGridRow(entries: List<HistoryEntry>, columns: Int, onOpen: (H
         }
         repeat((columns - entries.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
     }
+}
+
+/**
+ * 片名归一：去掉空格、标点、大小写差异，只留字母数字与汉字。
+ * 「名侦探柯南」「名侦探柯南 」在墙上应该是同一部片，而不是两张海报。
+ */
+private fun normName(s: String): String =
+    s.lowercase().filter { it.isLetterOrDigit() }
+
+/**
+ * 把「按站点的行」摊成「一条混排流」——影视仓首页就是这么铺的：
+ * 不告诉用户这部片是哪个站来的，直接把所有站的最新货堆在一起；
+ * 跨站同名片只留一张，但把每个来源都记进 sourceKeys（卡片角标「N 源」，
+ * 点进去的选源页也直接用这份清单，不用等 search 接口）。
+ */
+private fun flattenRows(rows: List<WallRow>): List<Pair<TvSite, Vod>> {
+    val index = HashMap<String, Int>()
+    val out = ArrayList<Pair<TvSite, Vod>>()
+    rows.forEach { row ->
+        if (row.aggregate) return@forEach
+        row.items.forEach { vod ->
+            val key = normName(vod.name).ifEmpty { vod.id }
+            val at = index[key]
+            if (at == null) {
+                index[key] = out.size
+                out.add(row.site to vod.copy(sourceKeys = listOf(row.site.key), sourceCount = 1))
+            } else {
+                val (site, base) = out[at]
+                if (!base.sourceKeys.contains(row.site.key)) {
+                    val merged = base.copy(
+                        sourceKeys = base.sourceKeys + row.site.key,
+                        sourceCount = base.sourceKeys.size + 1,
+                        // 有图的源优先：一张真海报 > 十张首字占位
+                        pic = base.pic.ifBlank { vod.pic },
+                        backdrop = base.backdrop.ifBlank { vod.backdrop },
+                        score = base.score.ifBlank { vod.score }
+                    )
+                    out[at] = site to merged
+                }
+            }
+        }
+    }
+    return out
 }
 
 /**

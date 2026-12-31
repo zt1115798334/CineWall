@@ -46,6 +46,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import com.cinewall.tv.Screen
 
+/** 设置页「🏠 默认源」退回的地址：饭太硬的 TVBox 单仓接口。 */
+private const val DEFAULT_CONFIG = "http://www.xn--sss604efuw.cc/tv"
+
 @Composable
 fun ConfigScreen(state: AppState) {
     BackHandler { state.navigate(Screen.Wall) }
@@ -65,6 +68,9 @@ fun ConfigScreen(state: AppState) {
     var webdavUrl by remember { mutableStateOf(Store.webdavUrl(localCtx)) }
     var webdavUser by remember { mutableStateOf(Store.webdavUser(localCtx)) }
     var webdavPass by remember { mutableStateOf(Store.webdavPass(localCtx)) }
+    var wallpaper by remember { mutableStateOf(state.wallpaperUrl) }
+    var userAgent by remember { mutableStateOf(state.playerUserAgent) }
+    var showHistory by remember { mutableStateOf(false) }
     var skipIntro by remember { mutableStateOf(Store.skipIntroSec(localCtx).toString()) }
     var skipOutro by remember { mutableStateOf(Store.skipOutroSec(localCtx).toString()) }
 
@@ -149,6 +155,44 @@ fun ConfigScreen(state: AppState) {
             }
             TextButton(onClick = { state.navigate(Screen.Wall) }) {
                 Text("返回影视墙", color = Gold, fontSize = 14.sp)
+            }
+        }
+
+        // FongMi 地址行右侧那两个小按钮：🏠 回默认源、🕘 换回上次用过的地址。
+        // 地址填错是这一页最常见的翻车方式，留一条退回的路比提示文案有用。
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = {
+                configUrl = DEFAULT_CONFIG
+                state.saveConfig(DEFAULT_CONFIG, serverUrl)
+            }) { Text("🏠 默认源", color = Gold, fontSize = 13.sp) }
+            TextButton(onClick = { showHistory = !showHistory }) {
+                Text("🕘 历史地址${if (state.configHistory.isEmpty()) "" else "（${state.configHistory.size}）"}", color = Gold, fontSize = 13.sp)
+            }
+            Text(
+                "默认源 = 饭太硬的 TVBox 接口，换过地址后一键退回。",
+                color = TextDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (showHistory) {
+            if (state.configHistory.isEmpty()) {
+                Text("还没有换过地址。", color = TextDim, fontSize = 12.sp)
+            } else {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    state.configHistory.forEach { h ->
+                        Pill(h.take(46), selected = h == state.configUrl) {
+                            configUrl = h
+                            state.saveConfig(h, serverUrl)
+                        }
+                    }
+                    TextButton(onClick = { state.clearConfigHistory() }) {
+                        Text("清空", color = TextDim, fontSize = 11.sp)
+                    }
+                }
             }
         }
 
@@ -293,6 +337,57 @@ fun ConfigScreen(state: AppState) {
 
 
         Spacer(Modifier.height(18.dp))
+        Text("显示与外观", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "图片尺寸决定一屏摆几张海报：小档一屏更多片、大档离得远也看得清（和 FongMi 的「图片尺寸」同一个意思）。",
+            color = TextDim, fontSize = 12.sp
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Pill("小", selected = state.imageSize == 0) { state.applyImageSize(0) }
+            Pill("中", selected = state.imageSize == 1) { state.applyImageSize(1) }
+            Pill("大", selected = state.imageSize == 2) { state.applyImageSize(2) }
+            Spacer(Modifier.width(14.dp))
+            Pill(
+                if (state.wallFlat) "首页：混排一片" else "首页：按站点分行",
+                selected = state.wallFlat
+            ) { state.toggleWallFlat() }
+            Spacer(Modifier.width(14.dp))
+            Pill(
+                if (state.incognito) "无痕模式：开" else "无痕模式：关",
+                selected = state.incognito
+            ) { state.toggleIncognito() }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextField(
+                value = wallpaper,
+                onValueChange = { wallpaper = it },
+                singleLine = true,
+                label = { Text("壁纸源（可选，图片直链）") },
+                modifier = Modifier.weight(1f),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+            Button(
+                onClick = { state.saveWallpaper(wallpaper) },
+                colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+            ) { Text("保存壁纸", fontSize = 13.sp) }
+            Text(
+                "混排 = 影视仓那种全站堆在一起；分行 = 每站一行（想按源挑片时用）。",
+                color = TextDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Spacer(Modifier.height(18.dp))
         Text("播放", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         Text(
@@ -314,6 +409,50 @@ fun ConfigScreen(state: AppState) {
                 Store.saveDecodeMode(localCtx, Decode.SW)
             }
         }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("播放引擎：EXO（内置）", color = Gold, fontSize = 13.sp)
+            Spacer(Modifier.width(14.dp))
+            Pill("缓冲：1 倍", selected = state.bufferScale == 1) { state.applyBufferScale(1) }
+            Pill("2 倍", selected = state.bufferScale == 2) { state.applyBufferScale(2) }
+            Pill("3 倍", selected = state.bufferScale == 3) { state.applyBufferScale(3) }
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Pill(
+                if (state.backgroundPlay) "后台播放：开" else "后台播放：关",
+                selected = state.backgroundPlay
+            ) { state.toggleBackgroundPlay() }
+            Pill(
+                if (state.smartAdSkip) "智能去广：开" else "智能去广：关",
+                selected = state.smartAdSkip
+            ) { state.toggleSmartAdSkip() }
+            Pill(
+                if (state.dohEnabled) "DoH：开" else "DoH：关",
+                selected = state.dohEnabled
+            ) { state.toggleDoh() }
+            Text(
+                "引擎/缓冲/后台播放改完直接对下一次起播生效。",
+                color = TextDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        TextField(
+            value = userAgent,
+            onValueChange = { userAgent = it },
+            singleLine = true,
+            label = { Text("User-Agent（留空 = 内置浏览器 UA，部分源按 UA 拦流）") },
+            modifier = Modifier.widthIn(max = 900.dp).fillMaxWidth(),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = CardBg,
+                unfocusedContainerColor = CardBg,
+                focusedTextColor = TextMain,
+                unfocusedTextColor = TextMain,
+                cursorColor = Gold,
+                focusedLabelColor = Gold,
+                unfocusedLabelColor = TextDim
+            )
+        )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             TextField(
@@ -413,6 +552,7 @@ fun ConfigScreen(state: AppState) {
                     Store.saveEpgUrl(localCtx, epgUrl)
                     Store.saveSkipIntroSec(localCtx, skipIntro.toIntOrNull() ?: 0)
                     Store.saveSkipOutroSec(localCtx, skipOutro.toIntOrNull() ?: 0)
+                    state.savePlayerUserAgent(userAgent)
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
             ) { Text("保存播放设置", fontSize = 13.sp) }
@@ -614,16 +754,45 @@ fun ConfigScreen(state: AppState) {
             Spacer(Modifier.height(14.dp))
             Text("已识别站点（${state.sites.size}）", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
-            state.sites.take(12).forEach { site ->
-                Text(
-                    text = "· ${site.name}   [type ${site.type}]   ${site.api}",
-                    color = Color(0xFFC2C2CC),
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            Text(
+                "点右侧可以停用慢站：停用的站点不参与铺墙、也不参与搜索，" +
+                    "99 个 spider 全开时这一项就是「怎么这么慢」的开关。",
+                color = TextDim, fontSize = 11.sp
+            )
+            state.sites.take(24).forEach { site ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "· ${site.name}   [type ${site.type}]   ${site.api}",
+                        color = Color(0xFFC2C2CC),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    val off = site.key in state.disabledSites
+                    TextButton(onClick = { state.toggleSiteDisabled(site.key) }) {
+                        Text(
+                            if (off) "已停用" else "启用中",
+                            color = if (off) Color(0xFFE09A72) else Color(0xFF9FB08A),
+                            fontSize = 12.sp
+                        )
+                    }
+                }
             }
         }
+    }
+}
+
+/** 目录大小的可读化：缓存行要让人一眼看懂「要不要清」。 */
+private fun readableSize(dir: File): String {
+    val bytes = runCatching {
+        dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }.getOrDefault(0L)
+    return when {
+        bytes >= 1L shl 30 -> String.format("%.1f GB", bytes / 1024.0 / 1024.0 / 1024.0)
+        bytes >= 1L shl 20 -> String.format("%.1f MB", bytes / 1024.0 / 1024.0)
+        bytes >= 1024 -> String.format("%.0f KB", bytes / 1024.0)
+        else -> "$bytes B"
     }
 }
 
@@ -631,6 +800,34 @@ fun ConfigScreen(state: AppState) {
 /** 备份与恢复 + 数据维护：换机器、重装、清缓存都在这一块，别再让用户去翻文件系统。 */
 @Composable
 private fun DataPanel(state: AppState) {
+    // 「连接」：FongMi 用二维码把地址推给设备，这里用一条深链完成同一件事
+    Spacer(Modifier.height(18.dp))
+    Text("配置分享（连接）", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    Spacer(Modifier.height(6.dp))
+    Text(
+        "把这个链接发到手机/平板/微信，点上就能自动导入当前接口地址——" +
+            "电视上不用再一个字一个字敲域名。",
+        color = TextDim, fontSize = 12.sp
+    )
+    Spacer(Modifier.height(6.dp))
+    val shareCtx = LocalContext.current
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            state.shareLink(),
+            color = Color(0xFF9FB08A), fontSize = 11.sp,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 620.dp)
+        )
+        Button(
+            onClick = {
+                val cm = shareCtx.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                    as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("CineWall", state.shareLink()))
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+        ) { Text("复制链接", fontSize = 13.sp) }
+    }
+
     Spacer(Modifier.height(18.dp))
     Text("备份与恢复", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(6.dp))
@@ -653,6 +850,26 @@ private fun DataPanel(state: AppState) {
             onClick = { state.clearViewingHistory() },
             colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
         ) { Text("清空观看历史", fontSize = 13.sp) }
+    }
+
+    // 缓存：FongMi 设置页有一行「缓存 57.5 MB」，这里给同样的东西并且能一键清。
+    Spacer(Modifier.height(12.dp))
+    val ctx = LocalContext.current
+    var cacheSize by remember { mutableStateOf("计算中…") }
+    var cacheTick by remember { mutableStateOf(0) }
+    LaunchedEffect(cacheTick) {
+        cacheSize = withContext(Dispatchers.IO) { readableSize(ctx.cacheDir) }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("图片与临时缓存 $cacheSize", color = TextDim, fontSize = 13.sp)
+        Button(
+            onClick = {
+                ctx.cacheDir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
+                cacheTick++
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+        ) { Text("清理缓存", fontSize = 13.sp) }
+        TextButton(onClick = { cacheTick++ }) { Text("刷新", color = TextDim, fontSize = 12.sp) }
     }
 
     Spacer(Modifier.height(10.dp))

@@ -29,6 +29,18 @@ object Store {
     private const val KEY_LAST_LINE = "last_line_name"
     private const val KEY_PROFILES = "config_profiles"
     private const val KEY_AUTO_UPDATE = "auto_update_check"
+    private const val KEY_IMAGE_SIZE = "image_size"
+    private const val KEY_INCOGNITO = "incognito"
+    private const val KEY_WALL_FLAT = "wall_flat"
+    private const val KEY_WALLPAPER = "wallpaper_url"
+    private const val KEY_ENGINE = "player_engine"
+    private const val KEY_UA = "player_user_agent"
+    private const val KEY_BG_PLAY = "background_play"
+    private const val KEY_BUFFER = "buffer_scale"
+    private const val KEY_AD_SKIP = "smart_ad_skip"
+    private const val KEY_DOH = "doh_enabled"
+    private const val KEY_CONFIG_HIST = "config_history"
+    private const val KEY_DISABLED_SITES = "disabled_sites"
 
     private fun sp(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -247,6 +259,105 @@ object Store {
 
     fun saveAutoUpdateCheck(context: Context, value: Boolean) {
         sp(context).edit().putBoolean(KEY_AUTO_UPDATE, value).apply()
+    }
+
+    // —— 以下对齐 FongMi/影视仓 的设置项（图片尺寸、无痕、壁纸、播放引擎…） ——
+
+    /** 海报尺寸档：0 小 / 1 中 / 2 大。 */
+    fun imageSize(context: Context): Int = sp(context).getInt(KEY_IMAGE_SIZE, 1)
+
+    fun saveImageSize(context: Context, value: Int) {
+        sp(context).edit().putInt(KEY_IMAGE_SIZE, value.coerceIn(0, 2)).apply()
+    }
+
+    /** 无痕模式：开着就不写观看历史，退出即走。 */
+    fun incognito(context: Context): Boolean = sp(context).getBoolean(KEY_INCOGNITO, false)
+
+    fun saveIncognito(context: Context, value: Boolean) {
+        sp(context).edit().putBoolean(KEY_INCOGNITO, value).apply()
+    }
+
+    /** 首页是否用「一片连排」的聚合网格（影视仓样式）；关掉回到按站点分行。 */
+    fun wallFlat(context: Context): Boolean = sp(context).getBoolean(KEY_WALL_FLAT, true)
+
+    fun saveWallFlat(context: Context, value: Boolean) {
+        sp(context).edit().putBoolean(KEY_WALL_FLAT, value).apply()
+    }
+
+    /** 壁纸源：和 FongMi 一样可填一个图片/接口地址当首页背景，留空就是纯黑。 */
+    fun wallpaperUrl(context: Context): String = sp(context).getString(KEY_WALLPAPER, "").orEmpty()
+
+    fun saveWallpaperUrl(context: Context, value: String) {
+        sp(context).edit().putString(KEY_WALLPAPER, value.trim()).apply()
+    }
+
+    /** 播放引擎：0 = 系统 EXO（默认），1 = 内置 IJK 软解。 */
+    fun playerEngine(context: Context): Int = sp(context).getInt(KEY_ENGINE, 0)
+
+    fun savePlayerEngine(context: Context, value: Int) {
+        sp(context).edit().putInt(KEY_ENGINE, value.coerceIn(0, 1)).apply()
+    }
+
+    /** 播放器 User-Agent：部分源会按 UA 拦流，留空走内置浏览器 UA。 */
+    fun playerUserAgent(context: Context): String = sp(context).getString(KEY_UA, "").orEmpty()
+
+    fun savePlayerUserAgent(context: Context, value: String) {
+        sp(context).edit().putString(KEY_UA, value.trim()).apply()
+    }
+
+    /** 后台播放：退到桌面继续出声。 */
+    fun backgroundPlay(context: Context): Boolean = sp(context).getBoolean(KEY_BG_PLAY, true)
+
+    fun saveBackgroundPlay(context: Context, value: Boolean) {
+        sp(context).edit().putBoolean(KEY_BG_PLAY, value).apply()
+    }
+
+    /** 缓冲时间倍率：1 / 2 / 3 倍（越大越抗卡，起播越慢）。 */
+    fun bufferScale(context: Context): Int = sp(context).getInt(KEY_BUFFER, 1)
+
+    fun saveBufferScale(context: Context, value: Int) {
+        sp(context).edit().putInt(KEY_BUFFER, value.coerceIn(1, 3)).apply()
+    }
+
+    /** 智能去广：解析线路里带「广告/推广」标记的地址自动跳过。 */
+    fun smartAdSkip(context: Context): Boolean = sp(context).getBoolean(KEY_AD_SKIP, true)
+
+    fun saveSmartAdSkip(context: Context, value: Boolean) {
+        sp(context).edit().putBoolean(KEY_AD_SKIP, value).apply()
+    }
+
+    /** DoH：开启后 DNS 走加密解析（防投毒 / 绕过部分劫持）。 */
+    fun dohEnabled(context: Context): Boolean = sp(context).getBoolean(KEY_DOH, false)
+
+    fun saveDohEnabled(context: Context, value: Boolean) {
+        sp(context).edit().putBoolean(KEY_DOH, value).apply()
+    }
+
+    /** 资源接口历史：FongMi 地址行上那个「🕘」按钮，点开就是这些。 */
+    fun configHistory(context: Context): List<String> {
+        val raw = sp(context).getString(KEY_CONFIG_HIST, "[]").orEmpty()
+        val arr = runCatching { org.json.JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+    }
+
+    fun pushConfigHistory(context: Context, url: String) {
+        val u = url.trim()
+        if (u.isEmpty()) return
+        val next = (listOf(u) + configHistory(context).filter { it != u }).take(8)
+        val arr = org.json.JSONArray().apply { next.forEach { put(it) } }
+        sp(context).edit().putString(KEY_CONFIG_HIST, arr.toString()).apply()
+    }
+
+    fun clearConfigHistory(context: Context) {
+        sp(context).edit().remove(KEY_CONFIG_HIST).apply()
+    }
+
+    /** 被用户停用的站点：饭太硬 99 个 spider 里有不少是重复站/慢站，全开只会拖慢出墙。 */
+    fun disabledSites(context: Context): Set<String> =
+        sp(context).getStringSet(KEY_DISABLED_SITES, emptySet())?.toSet() ?: emptySet()
+
+    fun saveDisabledSites(context: Context, value: Set<String>) {
+        sp(context).edit().putStringSet(KEY_DISABLED_SITES, value).apply()
     }
 }
 

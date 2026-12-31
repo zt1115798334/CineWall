@@ -31,6 +31,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- 「连接」的等价物：手机/电脑把配置拼成一条深链发过来，点开就自动填好，不用在电视上敲地址 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="cinewall" android:host="config" />
+            </intent-filter>
         </activity>
 
         <activity

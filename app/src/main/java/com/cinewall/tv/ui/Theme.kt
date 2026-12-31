@@ -31,7 +31,7 @@ private val CineWallColors = darkColorScheme(
 private const val BASE_WIDTH_DP = 960f
 
 @Composable
-fun CineWallTheme(forceCompact: Boolean = false, content: @Composable () -> Unit) {
+fun CineWallTheme(forceCompact: Boolean = false, imageScale: Float = 1f, content: @Composable () -> Unit) {
     val config = LocalConfiguration.current
     val density = LocalDensity.current
     // 部分盒子/电视在 4K 输出下仍上报 320dpi，dp 空间变成 1920×1080，整套 UI 视觉缩水一半。
@@ -47,7 +47,8 @@ fun CineWallTheme(forceCompact: Boolean = false, content: @Composable () -> Unit
         density = density.density,
         fontScale = density.fontScale,
         densityFactor = factor,
-        compactOverride = forceCompact
+        compactOverride = forceCompact,
+        imageScale = imageScale.coerceIn(0.75f, 1.35f)
     )
 
     if (factor > 1.02f) {

@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
         state.boot()
 
         setContent {
-            CineWallTheme(forceCompact = state.forceCompact) {
+            CineWallTheme(forceCompact = state.forceCompact, imageScale = state.imageScale()) {
                 when (state.screen) {
                     Screen.Wall -> WallScreen(state)
                     Screen.Config -> ConfigScreen(state)
@@ -68,6 +68,16 @@ class MainActivity : ComponentActivity() {
      * adb shell am start -n com.cinewall.tv/.MainActivity --es config "http://192.168.1.11:18091/api/v1/tvbox/config"
      */
     private fun applyLaunchConfig(intent: Intent?) {
+        // 深链：cinewall://config?config=<url>&server=<url>
+        val data = intent?.data
+        if (data != null && data.scheme == "cinewall") {
+            val cfg = data.getQueryParameter("config").orEmpty().trim()
+            val srv = data.getQueryParameter("server").orEmpty().trim()
+            if (cfg.isNotEmpty() || srv.isNotEmpty()) {
+                state.saveConfig(cfg.ifEmpty { state.configUrl }, srv.ifEmpty { state.serverUrl })
+                return
+            }
+        }
         val config = intent?.getStringExtra(EXTRA_CONFIG).orEmpty().trim()
         if (config.isNotEmpty() && config != state.configUrl) {
             val server = intent?.getStringExtra(EXTRA_SERVER).orEmpty().trim()

@@ -143,6 +143,8 @@ class AppState(private val context: Context) {
         SpiderRuntime.attach(context)
         // 海报补全的账本要能同步读（渲染墙时就要查），放 init 里一次性挂上
         PosterStore.attach(context)
+        // 智能去广：线路解析是纯函数，开关放在 PlayParser 上，启动时同步一次
+        PlayParser.skipAds = Store.smartAdSkip(context)
     }
 
     var screen by mutableStateOf<Screen>(Screen.Wall)
@@ -161,6 +163,128 @@ class AppState(private val context: Context) {
     fun toggleForceCompact() {
         forceCompact = !forceCompact
         Store.saveForceCompact(context, forceCompact)
+    }
+
+    /** 海报尺寸档：0 小 / 1 中 / 2 大（对齐 FongMi 设置页的「图片尺寸」）。 */
+    var imageSize by mutableStateOf(Store.imageSize(context))
+        private set
+
+    fun applyImageSize(value: Int) {
+        imageSize = value.coerceIn(0, 2)
+        Store.saveImageSize(context, imageSize)
+    }
+
+    /** 由尺寸档换算成卡片缩放：小 0.85 / 中 1 / 大 1.2。 */
+    fun imageScale(): Float = when (imageSize) {
+        0 -> 0.85f
+        2 -> 1.2f
+        else -> 1f
+    }
+
+    /** 无痕模式：不写观看历史。 */
+    var incognito by mutableStateOf(Store.incognito(context))
+        private set
+
+    fun toggleIncognito() {
+        incognito = !incognito
+        Store.saveIncognito(context, incognito)
+    }
+
+    /** 首页网格：true = 影视仓那种「全站混排一片连下去」，false = 按站点分行。 */
+    var wallFlat by mutableStateOf(Store.wallFlat(context))
+        private set
+
+    fun toggleWallFlat() {
+        wallFlat = !wallFlat
+        Store.saveWallFlat(context, wallFlat)
+    }
+
+    var wallpaperUrl by mutableStateOf(Store.wallpaperUrl(context))
+        private set
+
+    fun saveWallpaper(url: String) {
+        wallpaperUrl = url.trim()
+        Store.saveWallpaperUrl(context, wallpaperUrl)
+    }
+
+    var playerEngine by mutableStateOf(Store.playerEngine(context))
+        private set
+
+    fun applyPlayerEngine(value: Int) {
+        playerEngine = value.coerceIn(0, 1)
+        Store.savePlayerEngine(context, playerEngine)
+    }
+
+    var playerUserAgent by mutableStateOf(Store.playerUserAgent(context))
+        private set
+
+    fun savePlayerUserAgent(ua: String) {
+        playerUserAgent = ua.trim()
+        Store.savePlayerUserAgent(context, playerUserAgent)
+    }
+
+    var backgroundPlay by mutableStateOf(Store.backgroundPlay(context))
+        private set
+
+    fun toggleBackgroundPlay() {
+        backgroundPlay = !backgroundPlay
+        Store.saveBackgroundPlay(context, backgroundPlay)
+    }
+
+    var bufferScale by mutableStateOf(Store.bufferScale(context))
+        private set
+
+    fun applyBufferScale(value: Int) {
+        bufferScale = value.coerceIn(1, 3)
+        Store.saveBufferScale(context, bufferScale)
+    }
+
+    var smartAdSkip by mutableStateOf(Store.smartAdSkip(context))
+        private set
+
+    fun toggleSmartAdSkip() {
+        smartAdSkip = !smartAdSkip
+        Store.saveSmartAdSkip(context, smartAdSkip)
+        PlayParser.skipAds = smartAdSkip
+    }
+
+    /** 停用的站点 key：不参与影视墙，也不参与搜索（想减负就关掉慢站）。 */
+    var disabledSites by mutableStateOf(Store.disabledSites(context))
+        private set
+
+    fun toggleSiteDisabled(key: String) {
+        val next = disabledSites.toMutableSet()
+        if (!next.add(key)) next.remove(key)
+        disabledSites = next
+        Store.saveDisabledSites(context, next)
+    }
+
+    var dohEnabled by mutableStateOf(Store.dohEnabled(context))
+        private set
+
+    fun toggleDoh() {
+        dohEnabled = !dohEnabled
+        Store.saveDohEnabled(context, dohEnabled)
+    }
+
+    /** 资源接口历史（FongMi 地址行的 🕘）。 */
+    var configHistory by mutableStateOf(Store.configHistory(context))
+        private set
+
+    /** 把当前配置拼成一条深链：发到微信/记事本，在设备上点开即可导入（等同 FongMi 的「连接」）。 */
+    fun shareLink(): String {
+        val c = android.net.Uri.encode(configUrl)
+        val s = android.net.Uri.encode(serverUrl)
+        return "cinewall://config?config=$c&server=$s"
+    }
+
+    fun useConfigHistory(url: String) {
+        saveConfig(url, serverUrl)
+    }
+
+    fun clearConfigHistory() {
+        Store.clearConfigHistory(context)
+        configHistory = emptyList()
     }
 
     var sites by mutableStateOf<List<TvSite>>(emptyList())
@@ -761,6 +885,11 @@ class AppState(private val context: Context) {
 
     /** 从播放器返回后刷新历史（进度是在播放器里落库的）。 */
     fun reloadLibrary() {
+        // 无痕模式：进播放器/回前台都不该把「看过什么」落盘
+        if (incognito) {
+            history = emptyList()
+            return
+        }
         favorites = Library.favorites(context)
         history = Library.history(context)
     }
@@ -819,6 +948,8 @@ class AppState(private val context: Context) {
         serverUrl = server.trim()
         Store.saveConfigUrl(context, configUrl)
         Store.saveServerUrl(context, serverUrl)
+        if (configUrl.isNotEmpty()) Store.pushConfigHistory(context, configUrl)
+        configHistory = Store.configHistory(context)
         load()
     }
 
@@ -911,7 +1042,8 @@ class AppState(private val context: Context) {
             }
 
             // 2) 没有增强服务或它挂了，退回各源并发取首页
-            val wallTargets = configured + spiderSites
+            // 停用的站点直接不参与这次铺墙（设置页里逐个开关）
+            val wallTargets = (configured + spiderSites).filter { it.key !in disabledSites }
             if (wallSources.isEmpty()) {
                 val targets = if (configured.isEmpty() && spiderSites.isEmpty()) merged else wallTargets
                 status = "已加载 ${targets.size} 个站点，正在生成影视墙…"

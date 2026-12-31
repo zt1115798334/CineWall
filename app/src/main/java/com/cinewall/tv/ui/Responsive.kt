@@ -28,7 +28,9 @@ data class UiMetrics(
     val density: Float,
     val fontScale: Float,
     val densityFactor: Float,
-    val compactOverride: Boolean
+    val compactOverride: Boolean,
+    /** 海报尺寸档（设置里的「图片尺寸」）：0.85 小 / 1 中 / 1.15 大，只缩放卡片，不动字号。 */
+    val imageScale: Float = 1f
 ) {
     val compact: Boolean get() = compactOverride || widthDp < COMPACT_WIDTH_DP
     val landscape: Boolean get() = widthDp >= heightDp
@@ -41,7 +43,7 @@ data class UiMetrics(
 }
 
 val LocalUiMetrics = staticCompositionLocalOf {
-    UiMetrics(1920, 1080, 960, 540, 960, 540, 2f, 1f, 1f, false)
+    UiMetrics(1920, 1080, 960, 540, 960, 540, 2f, 1f, 1f, false, 1f)
 }
 
 /**
@@ -66,7 +68,7 @@ object Ui {
      * 影视墙的最小列宽：首页一行要正好铺满一屏（不再横向滚动），
      * 用比栅格页更小的值换列数——平板/电视一屏排 7 张左右，纵向大约能看到两行半。
      */
-    val wallMin: Dp @Composable get() = if (compact) 84.dp else 112.dp
+    val wallMin: Dp @Composable get() = (if (compact) 84.dp else 112.dp) * metrics.imageScale
     /** 页头标题字号。 */
     val headerSp: TextUnit @Composable get() = if (compact) 19.sp else 26.sp
     /** 详情页主标题字号。 */

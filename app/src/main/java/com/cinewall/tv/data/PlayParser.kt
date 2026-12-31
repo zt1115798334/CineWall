@@ -10,6 +10,16 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  */
 object PlayParser {
 
+    /**
+     * 智能去广（设置页可关）：线路名里带「广告/推广/福利/加群」这类标记的直接不摆出来。
+     * 采集源爱在 `vod_play_from` 里插一条引流线路，点进去是 30 秒广告或一个加群页，
+     * 用户看到的就是「这部片播不了」。开关由 AppState 启动时从设置同步过来。
+     */
+    @Volatile
+    var skipAds: Boolean = true
+
+    private val AD_WORDS = listOf("广告", "推广", "福利", "公告", "加群", "ad_", "gg")
+
     fun lines(vod: Vod, siteApi: String): List<PlayLine> {
         val froms = vod.playFrom.split("$$$").map { it.trim() }.filter { it.isNotEmpty() }
         val urls = vod.playUrl.split("$$$").filter { it.isNotBlank() }
@@ -36,6 +46,7 @@ object PlayParser {
             }
             PlayLine(name, episodes)
         }.filter { it.episodes.isNotEmpty() }
+            .filter { line -> !skipAds || AD_WORDS.none { w -> line.name.contains(w, ignoreCase = true) } }
     }
 
     private fun absolutize(url: String, base: String?): String {

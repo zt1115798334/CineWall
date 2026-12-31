@@ -202,7 +202,20 @@ class PlayerActivity : ComponentActivity() {
         val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true).also { factory ->
             codecSelector(Decode.mode(this))?.let { factory.setMediaCodecSelector(it) }
         }
-        val exo = ExoPlayer.Builder(this, renderers).setBandwidthMeter(meter).build()
+        // 缓冲倍率（设置页「缓冲时间」）：1/2/3 倍，值越大越抗卡，起播等得久一点
+        val buffer = Store.bufferScale(this)
+        val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                15_000 * buffer,   // 最低缓冲
+                50_000 * buffer,   // 最高缓冲
+                1_500 * buffer,    // 足够起播
+                2_500 * buffer     // 卡顿后重新起播
+            )
+            .build()
+        val exo = ExoPlayer.Builder(this, renderers)
+            .setBandwidthMeter(meter)
+            .setLoadControl(loadControl)
+            .build()
         player = exo
         exo.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
@@ -349,8 +362,10 @@ class PlayerActivity : ComponentActivity() {
     private fun playStream(url: String, header: Map<String, String>, startMs: Long) {
         val exo = player ?: return
         streamHeader = header
+        // UA 走设置页（FongMi 的「User-Agent」项）：部分采集源会按 UA 拦流/降清晰度
+        val ua = Store.playerUserAgent(this).ifBlank { UA }
         val dataSource = DefaultHttpDataSource.Factory()
-            .setUserAgent(UA)
+            .setUserAgent(ua)
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(header)
         // ExoPlayer 靠后缀猜流类型，采集源的 HLS 地址常常没有 .m3u8，猜错就是 UnrecognizedInputFormat。
@@ -819,7 +834,8 @@ class PlayerActivity : ComponentActivity() {
             player?.setPlaybackSpeed(speedBeforeHold)
         }
         super.onPause()
-        player?.pause()
+        // 后台播放（设置页开关）：开着就退到后台继续出声，关着照旧暂停
+        if (!Store.backgroundPlay(this)) player?.pause()
     }
 
     override fun onDestroy() {
