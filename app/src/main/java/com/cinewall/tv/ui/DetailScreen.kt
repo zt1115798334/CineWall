@@ -87,7 +87,7 @@ fun DetailScreen(state: AppState) {
     // 选中它点播放只会黑屏，用户会以为 App 坏了。真能出片的通常是 `ffm3u8` 这类直链线路。
     // 线路默认选中优先级：① 这部片上次看的那条 → ② 上次用过的线路名（跨片记忆）
     // → ③ 第一条能直接播的（采集源第一条常是分享页 HTML，选中只会黑屏）→ ④ 第 0 条
-    var lineIndex by remember(vod.id) {
+    var lineIndex by remember(vod.id, site.key) {
         val resumeName = state.historyFor(vod, site)?.lineName.orEmpty()
         val lastName = state.lastLineName()
         val resumable = lines.indexOfFirst { it.name.isNotBlank() && it.name == resumeName }
@@ -323,7 +323,8 @@ fun DetailScreen(state: AppState) {
             Spacer(Modifier.height(22.dp))
 
             if (selectedLine == null) {
-                // 一条线路都没有时给个出口：这个源解析不出来，换一个源往往就有了。
+                // 一条线路都没有时给个出口：既能在本页直接换成别的站的可播源，
+                // 也能退回去源页重挑（和影视仓「换源」两种走法一致）。
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = if (state.detailLoading) "正在拉取播放地址…" else "该源没有可用播放线路",
@@ -341,6 +342,25 @@ fun DetailScreen(state: AppState) {
                                 .clickable { state.backToSources() }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         )
+                    }
+                }
+                val alts = state.detailAlts
+                val altNote = state.detailAltNote
+                if (state.detailAltLoading || altNote.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = altNote,
+                        color = if (alts.isEmpty()) TextDim else Gold,
+                        fontSize = 12.sp
+                    )
+                }
+                if (alts.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(alts) { item -> AltSourceCard(item) { state.switchDetailSite(item) } }
                     }
                 }
             } else {
@@ -478,6 +498,59 @@ private fun EpisodeChip(text: String, modifier: Modifier = Modifier, onClick: ()
             fontSize = 13.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
+ * 详情页里的「可播源」小卡：一张该源的剧照 + 站名 + 线路数。
+ *
+ * 用户提过「详情界面里也要有片源的图片」—— 影视仓的换源区就是带缩略图的，
+ * 光给一行站名用户分不清哪个源画质好、有没有货。
+ */
+@Composable
+private fun AltSourceCard(item: com.cinewall.tv.data.SourcedVod, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "altScale")
+    val borderColor = if (focused) Gold else Color(0x33FFFFFF)
+    Column(
+        modifier = Modifier
+            .width(172.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (focused) Color(0xFF26262E) else Color(0xCC14141A))
+            .border(if (focused) 2.dp else 1.dp, borderColor, RoundedCornerShape(12.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(8.dp)
+    ) {
+        AsyncImage(
+            model = item.vod.pic.ifBlank { item.vod.backdrop },
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(88.dp)
+                .clip(RoundedCornerShape(8.dp))
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = item.site.name,
+            color = TextMain,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(2.dp))
+        val lines = remember(item.vod.id, item.site.key) {
+            PlayParser.lines(item.vod, item.site.api)
+        }
+        Text(
+            text = if (lines.isNotEmpty()) "${lines.size} 条线路 · 可播" else "可播",
+            color = Gold,
+            fontSize = 11.sp,
+            maxLines = 1
         )
     }
 }

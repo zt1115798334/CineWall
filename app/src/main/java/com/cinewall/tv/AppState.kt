@@ -504,6 +504,16 @@ class AppState(private val context: Context) {
     var detailLoading by mutableStateOf(false)
         private set
 
+    /** 详情页兜底找到的「其它站点的可播源」：当前源解析不出线路时，就在详情页里直接换。 */
+    var detailAlts by mutableStateOf<List<SourcedVod>>(emptyList())
+        private set
+
+    var detailAltLoading by mutableStateOf(false)
+        private set
+
+    var detailAltNote by mutableStateOf("")
+        private set
+
     // ------------------------------------------------------ 聚合来源（影视仓流程）
 
     /** 当前正在「找源」的影片：海报、片名、简介都取自它。 */
@@ -728,8 +738,9 @@ class AppState(private val context: Context) {
                     detail = runCatching { cms.detail(item.site, hit.vod.id) }.getOrNull() ?: detail
                 }
             }
-            if (detail != null) current = detail.withProxy(imgProxy)
+            if (detail != null) current = richerVod(item.vod, detail).withProxy(imgProxy)
             detailLoading = false
+            if (detail == null || detail.playUrl.isBlank()) findPlayableAlts(item.vod, item.site)
         }
     }
 
@@ -1290,13 +1301,99 @@ class AppState(private val context: Context) {
         current = vod
         currentSite = site
         screen = Screen.Detail
+        detailAlts = emptyList()
+        detailAltNote = ""
         loadRelated(vod, site)
         if (vod.playUrl.isNotBlank()) return
         scope.launch {
             detailLoading = true
-            runCatching { cms.detail(site, vod.id) }
-                .onSuccess { detail -> if (detail != null) current = detail.withProxy(imgProxy) }
+            val detail = detailCache["${site.key}|${vod.id}"]
+                ?: runCatching { cms.detail(site, vod.id) }.getOrNull()
+            if (detail != null) current = richerVod(current ?: vod, detail).withProxy(imgProxy)
             detailLoading = false
+            if (detail == null || detail.playUrl.isBlank()) findPlayableAlts(vod, site)
+        }
+    }
+
+    /**
+     * 详情页兜底：当前源拿不到线路时，去其它站点找**能播**的同名片。
+     *
+     * 影视仓里点到一个解析不出来的源，用户就地在同一页换源；我们原来只有一个
+     * 「换个源试试」按钮回来源页，而来源页常常只有 1 个源（饭太硬那种聚合行），
+     * 点回去还是那一个 —— 等于死路。
+     */
+    private fun findPlayableAlts(vod: Vod, site: TvSite) {
+        if (detailAltLoading) return
+        val pool = (sites + wallSources.map { it.site } + rows.map { it.site })
+            .distinctBy { it.key }
+            .filter { it.searchable && it.key != site.key }
+        if (pool.isEmpty()) {
+            detailAltNote = "没有其它可用站点可以换源"
+            return
+        }
+        scope.launch {
+            detailAltLoading = true
+            detailAltNote = "正在 ${pool.size} 个站点里找能播的源…"
+            val hits = runCatching {
+                searchLoader.search(pool, vod.name, limitPerSite = 6, timeoutMs = 12_000)
+            }.getOrDefault(emptyList())
+                .filter { Aggregator.sameFilm(vod, it.vod) }
+                .distinctBy { it.site.key }
+            val found = mutableListOf<SourcedVod>()
+            var richer: Vod? = null
+            hits.chunked(4).forEach { batch ->
+                val jobs = batch.map { hit ->
+                    async(Dispatchers.IO) {
+                        val key = "${hit.site.key}|${hit.vod.id}"
+                        val d = detailCache[key] ?: withTimeoutOrNull(10_000L) {
+                            runCatching { cms.detail(hit.site, hit.vod.id) }.getOrNull()
+                        }
+                        if (d == null || d.playUrl.isBlank()) return@async null
+                        detailCache[key] = d
+                        SourcedVod(richerVod(hit.vod, d).withProxy(imgProxy), hit.site) to d
+                    }
+                }
+                jobs.forEach { job ->
+                    val pair = job.await() ?: return@forEach
+                    found += pair.first
+                    if (richer == null && pair.second.content.isNotBlank()) richer = pair.second
+                }
+            }
+            detailAlts = found.distinctBy { it.site.key }
+            detailAltLoading = false
+            detailAltNote = if (detailAlts.isEmpty()) {
+                "全部站点都没有这部片的可播线路"
+            } else {
+                "在 ${detailAlts.size} 个站点找到可播的源，点一下直接换"
+            }
+            // spider 站给的详情常常只有片名、简介是空的；顺手用真拿到货的那个源补全
+            val r = richer
+            val cur = current
+            if (r != null && cur != null && cur.content.isBlank()) {
+                current = richerVod(cur, r).withProxy(imgProxy)
+            }
+        }
+    }
+
+    /** 详情页里直接换源：切到另一个站的同一条片，不用退回来源页重挑。 */
+    fun switchDetailSite(item: SourcedVod) {
+        currentSite = item.site
+        current = item.vod
+        detailAlts = emptyList()
+        detailAltNote = ""
+        loadRelated(item.vod, item.site)
+        val cached = detailCache["${item.site.key}|${item.vod.id}"]
+        if (cached != null && cached.playUrl.isNotBlank()) {
+            current = richerVod(item.vod, cached).withProxy(imgProxy)
+            detailLoading = false
+            return
+        }
+        scope.launch {
+            detailLoading = true
+            val detail = runCatching { cms.detail(item.site, item.vod.id) }.getOrNull()
+            if (detail != null) current = richerVod(item.vod, detail).withProxy(imgProxy)
+            detailLoading = false
+            if (detail == null || detail.playUrl.isBlank()) findPlayableAlts(item.vod, item.site)
         }
     }
 
