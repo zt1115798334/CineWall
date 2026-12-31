@@ -524,15 +524,40 @@ private fun AltSourceCard(item: com.cinewall.tv.data.SourcedVod, onClick: () -> 
             .clickable(onClick = onClick)
             .padding(8.dp)
     ) {
-        AsyncImage(
-            model = item.vod.pic.ifBlank { item.vod.backdrop },
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(88.dp)
-                .clip(RoundedCornerShape(8.dp))
-        )
+        val shot = item.vod.pic.ifBlank { item.vod.backdrop }
+        if (shot.isBlank()) {
+            // spider 站常常不给图：不要留一块死灰，用深色渐变 + 站名首字顶着，
+            // 一排卡片高度、宽度都一致，看着才是一套东西。
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(88.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            listOf(Color(0xFF2A2A33), Color(0xFF17171D))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = item.site.name.trim().take(1).ifBlank { "源" },
+                    color = Color(0x66FFFFFF),
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        } else {
+            AsyncImage(
+                model = shot,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(88.dp)
+                    .clip(RoundedCornerShape(8.dp))
+            )
+        }
         Spacer(Modifier.height(6.dp))
         Text(
             text = item.site.name,

@@ -706,6 +706,10 @@ class AppState(private val context: Context) {
             actor = d.actor.ifBlank { base.actor },
             director = d.director.ifBlank { base.director },
             content = d.content.ifBlank { base.content },
+            // 播放字段必须继承下来：详情页的线路/选集全部由 playFrom + playUrl 解析，
+            // 少了这两个，明明拉到了有线路的详情，页面还是「该源没有可用播放线路」。
+            playFrom = d.playFrom.ifBlank { base.playFrom },
+            playUrl = d.playUrl.ifBlank { base.playUrl },
             score = blankScore(d.score).ifBlank { blankScore(base.score) }
         )
     }
