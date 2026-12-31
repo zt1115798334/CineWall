@@ -43,7 +43,23 @@ class SearchLoader(private val cms: CmsClient = CmsClient()) {
                 .awaitAll()
                 .flatten()
                 .dedupe()
+                .rank(keyword)
         }
+
+    /**
+     * 结果排序：能直接播 > 有海报 > 名字命中关键词 > 年份新。
+     * 以前是「谁先回来谁在前」，慢站的结果永远压在最后，用户以为没搜到——
+     * 而最上面那几部往往点进去是空壳。
+     */
+    private fun List<SourcedVod>.rank(keyword: String): List<SourcedVod> {
+        val kw = keyword.trim().lowercase()
+        return sortedWith(
+            compareByDescending<SourcedVod> { it.vod.playUrl.isNotBlank() }
+                .thenByDescending { it.vod.pic.isNotBlank() }
+                .thenByDescending { if (kw.isEmpty()) 1 else if (it.vod.name.lowercase().contains(kw)) 1 else 0 }
+                .thenByDescending { it.vod.year.orEmpty() }
+        )
+    }
 
     private fun List<SourcedVod>.dedupe(): List<SourcedVod> {
         val map = LinkedHashMap<String, SourcedVod>()

@@ -468,6 +468,19 @@ class AppState(private val context: Context) {
     var searchInfo by mutableStateOf("输入关键词后按搜索，会并发查询全部站点并跨站去重")
         private set
 
+    /** 搜索历史：点一下就能回搜，电视上不用再一个字一个字敲。 */
+    var searchHistory by mutableStateOf(Store.searchHistory(context))
+        private set
+
+    fun clearSearchHistory() {
+        Store.clearSearchHistory(context)
+        searchHistory = emptyList()
+    }
+
+    fun rememberSearch(keyword: String) {
+        searchHistory = Store.addSearchHistory(context, keyword)
+    }
+
     // ------------------------------------------------------------ 收藏 / 历史
 
     var favorites by mutableStateOf(Library.favorites(context))
@@ -833,6 +846,7 @@ class AppState(private val context: Context) {
             searchInfo = "没有可搜索的站点，先在资源设置里加载接口"
             return
         }
+        rememberSearch(query)
         scope.launch {
             searchLoading = true
             searchInfo = "正在并发搜索 ${targets.size} 个站点…"

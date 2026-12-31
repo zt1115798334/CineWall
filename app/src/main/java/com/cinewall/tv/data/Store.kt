@@ -23,6 +23,7 @@ object Store {
     private const val KEY_EPG = "epg_url"
     private const val KEY_LIVE_FAV = "live_fav"
     private const val KEY_AUTO_FALLBACK = "auto_fallback"
+    private const val KEY_SEARCH_HIST = "search_history"
 
     private fun sp(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -94,6 +95,33 @@ object Store {
 
     fun saveLiveUrl(context: Context, value: String) {
         sp(context).edit().putString(KEY_LIVE, value.trim()).apply()
+    }
+
+    /** 搜索历史：电视上打字太难，能点回来的词比什么都值钱。最多留 12 条，新的排前面。 */
+    fun searchHistory(context: Context): List<String> {
+        val raw = sp(context).getString(KEY_SEARCH_HIST, "[]").orEmpty()
+        val arr = runCatching { org.json.JSONArray(raw) }.getOrNull() ?: return emptyList()
+        val out = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val q = arr.optString(i).trim()
+            if (q.isNotEmpty()) out += q
+        }
+        return out
+    }
+
+    fun addSearchHistory(context: Context, keyword: String): List<String> {
+        val q = keyword.trim()
+        if (q.isEmpty()) return searchHistory(context)
+        val next = (listOf(q) + searchHistory(context).filterNot { it.equals(q, ignoreCase = true) })
+            .take(12)
+        val arr = org.json.JSONArray()
+        next.forEach { arr.put(it) }
+        sp(context).edit().putString(KEY_SEARCH_HIST, arr.toString()).apply()
+        return next
+    }
+
+    fun clearSearchHistory(context: Context) {
+        sp(context).edit().putString(KEY_SEARCH_HIST, "[]").apply()
     }
 
     /** 起播失败自动降级（重试 → 换线路 → 换源）：默认开，老源不稳时它是唯一的兜底。 */

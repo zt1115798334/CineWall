@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -139,12 +141,44 @@ fun SearchScreen(state: AppState) {
             }
         }
 
+        // 最近搜索：电视上打字成本太高，能点回来的词比什么都值钱
+        if (state.searchHistory.isNotEmpty() && query.isBlank()) {
+            Spacer(Modifier.height(8.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = Ui.pagePad),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                item {
+                    Text("最近搜过", color = TextDim, fontSize = 12.sp)
+                }
+                items(state.searchHistory, key = { it }) { keyword ->
+                    Pill(keyword) {
+                        query = keyword
+                        typed = true
+                        state.updateSearchQuery(keyword)
+                        state.runSearch()
+                    }
+                }
+                item {
+                    TextButton(onClick = { state.clearSearchHistory() }) {
+                        Text("清空", color = TextDim, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
         Spacer(Modifier.height(8.dp))
 
         if (state.searchResults.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    text = if (state.searchLoading) "正在并发查询各站点…" else "输入关键词后回车或点「搜索」",
+                    text = when {
+                        state.searchLoading -> "正在并发查询各站点…"
+                        state.searchInfo.startsWith("没有找到") ->
+                            "没搜到。片名去掉「第几季/副标题」再试，或者换个同义词、主演名\n电视上直接点上面的「最近搜过」也更快"
+                        else -> "输入关键词后回车或点「搜索」"
+                    },
                     color = TextDim,
                     fontSize = 15.sp
                 )

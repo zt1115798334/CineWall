@@ -101,4 +101,5 @@
 | ~~Drive（AList/WebDAV）~~ | 已做（0.14.0） | `DriveClient`：AList `POST /api/fs/list` + `/api/fs/get`（`raw_url` 缺失退回 `/d/` 直链）、WebDAV `PROPFIND`（Basic Auth，播放时经 `EXTRA_HEADER` 带头）；只读浏览，不做上传删除 |
 | ~~分类筛选（`dialog_grid_filter`）~~ | 已做（0.14.0） | `TvSite.filtersText` ← 配置里的 `filters`，`Filters.parse(filtersText, typeId)` 出「地区/年份/类型」胶囊；HTTP CMS 发 `f=<json>`，spider 站在 `categoryContent` 的第 4 个参数（`extend`）里收到 |
 | **起播容错（自动降级）** | 已做（0.16.0） | `recover()`：失败或缓冲 >20s → ①同线路重试 ②换下一条线路 ③换下一个源，最多 3 次；过程写进播放页轨迹，「更多」里可开关 |
+| **搜索体验** | 已做（0.17.0） | 搜索历史（12 条、点一下就回搜、可清空）；结果排序改为「能直接播 > 有海报 > 名字命中 > 年份新」，不再按谁先回来；空结果给出「去掉副标题/季数」「点最近搜过」两条可执行建议 |
 | **在线字幕搜索 / 弹幕** | — | 主动不做：无稳定数据源，做了也是半残 |
