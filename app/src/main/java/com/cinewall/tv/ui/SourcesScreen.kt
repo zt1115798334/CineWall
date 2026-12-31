@@ -57,13 +57,12 @@ import com.cinewall.tv.Screen
 import com.cinewall.tv.data.SourcedVod
 
 /**
- * 聚合来源页（影视仓那条主线的第二级）。
+ * 选源页 = **电影详情 + 下方的源列表**（影视仓「点片 → 详情里挑源」那一步）。
  *
- * 影视仓的流程是「墙 → 点片 → 详情里选线路 → 选集 → 播」。CineWall 把「选线路」这一步
- * 提前成独立一页，并换成**跨站聚合**：点进来的那个源先摆在第一位（零等待），
- * 其余站点用同名判定在后台陆续补上，所以一页里能看见「这部片在几个源有」。
- *
- * 观感沿用详情页那一套：满屏剧照 + 双层遮罩 + 左侧信息流，不做列表页那种白底资料表。
+ * 0.11 之前这页只有一行片名和几个大卡，看着像"来源清单"而不是"这部电影"；
+ * 现在上半部分是完整的详情：竖版海报 + 片名 + 元信息 + 主演 + 简介，
+ * 下半部分才是源，而且每个源压成一行（约 40dp），一屏能看七八个，
+ * 不用再一个个往下翻。
  */
 @Composable
 fun SourcesScreen(state: AppState) {
@@ -132,7 +131,7 @@ fun SourcesScreen(state: AppState) {
         Column(
             Modifier
                 .fillMaxSize()
-                .widthIn(max = 880.dp)
+                .widthIn(max = 940.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(start = Ui.detailPadX, top = Ui.detailPadY, bottom = Ui.detailPadY, end = Ui.detailPadX)
         ) {
@@ -147,62 +146,106 @@ fun SourcesScreen(state: AppState) {
                 Text("‹", color = TextDim, fontSize = 16.sp)
                 Text(" 返回", color = TextDim, fontSize = 12.sp)
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
-            Text(
-                text = vod.name,
-                color = TextMain,
-                fontSize = Ui.detailTitle,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                lineHeight = (Ui.detailTitle.value * 1.2f).sp
-            )
-
-            val meta = listOfNotNull(
-                vod.year.takeIf { it.isNotBlank() },
-                vod.area.takeIf { it.isNotBlank() },
-                vod.typeName.takeIf { it.isNotBlank() },
-                vod.score.takeIf { it.isNotBlank() }?.let { "评分 $it" },
-                vod.remarks.takeIf { it.isNotBlank() }
-            )
-            if (meta.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = meta.joinToString("   ·   "),
-                    color = Gold,
-                    fontSize = 14.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+            // -------------------------------------------------------- 详情区
+            // 左海报 + 右文字：这是"这部电影"的落点，下面才是"在哪能看"
+            Row(Modifier.fillMaxWidth()) {
+                Box(
+                    Modifier
+                        .width(if (Ui.compact) 92.dp else 118.dp)
+                        .aspectRatio(2f / 3f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF14141A))
+                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp))
+                ) {
+                    if (vod.pic.isNotBlank()) {
+                        AsyncImage(
+                            model = vod.pic,
+                            contentDescription = vod.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = vod.name,
+                        color = TextMain,
+                        fontSize = Ui.detailTitle,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = (Ui.detailTitle.value * 1.18f).sp
+                    )
+                    val meta = listOfNotNull(
+                        // 采集源常把没有的评分为 0，别把它当真实评分显示
+                        vod.score.takeIf { it.isNotBlank() && it != "0" && it != "0.0" }?.let { "评分 $it" },
+                        vod.year.takeIf { it.isNotBlank() && it != "0" },
+                        vod.area.takeIf { it.isNotBlank() },
+                        vod.typeName.takeIf { it.isNotBlank() },
+                        cleanRemarks(vod.remarks).takeIf { it.isNotBlank() }
+                    )
+                    if (meta.isNotEmpty()) {
+                        Spacer(Modifier.height(7.dp))
+                        Text(
+                            text = meta.joinToString("   ·   "),
+                            color = Gold,
+                            fontSize = 13.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (vod.actor.isNotBlank()) {
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            text = "主演  ${vod.actor}",
+                            color = Color(0xFF9C9CAC),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (vod.director.isNotBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = "导演  ${vod.director}",
+                            color = Color(0xFF9C9CAC),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (vod.content.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = vod.content,
+                            color = Color(0xFFB9B9C6),
+                            fontSize = 12.sp,
+                            lineHeight = 19.sp,
+                            maxLines = if (Ui.compact) 2 else 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
-            if (vod.content.isNotBlank()) {
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = vod.content,
-                    color = Color(0xFFB9B9C6),
-                    fontSize = 12.sp,
-                    lineHeight = 19.sp,
-                    maxLines = if (Ui.compact) 2 else 3,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("选择来源", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("在哪里看", color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    text = "   ${sources.size} 个 · ${state.aggNote}",
+                    text = "   ${sources.size} 个源 · ${state.aggNote}",
                     color = TextDim,
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // -------------------------------------------------------- 源列表（一行一个）
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 sources.forEachIndexed { index, item ->
                     SourceRow(
                         item = item,
@@ -223,7 +266,23 @@ fun SourcesScreen(state: AppState) {
     }
 }
 
-/** 一个源一张卡：站点名 + 类型徽标 + 本身备注 + 右侧箭头。焦点到位时描金边。 */
+/**
+ * 采集源喜欢把「没有信息」写成 `评分：0`，这行字对用户没有任何意义，
+ * 还会让人以为这部片真的 0 分。只丢掉这种纯占位值，其它备注（更新至第 8 集等）原样保留。
+ */
+private fun cleanRemarks(raw: String): String {
+    val t = raw.trim()
+    if (t.isEmpty()) return ""
+    if (t.matches(Regex("""评分\s*[:：]?\s*0+(\.0+)?"""))) return ""
+    return t
+}
+
+/**
+ * 一个源一行（约 40dp）。
+ *
+ * 之前每个源都顶着 38dp 的小海报、两行文字，四个源就吃掉一屏；现在压成单行：
+ * `序号 · 站点名 · SPIDER/HTTP · 本身备注 · ›`，靠站点名和徽标区分，够认了。
+ */
 @Composable
 private fun SourceRow(
     item: SourcedVod,
@@ -234,77 +293,74 @@ private fun SourceRow(
     var focused by remember { mutableStateOf(false) }
     val bg by animateColorAsState(if (focused) Color(0xFF23232B) else CardBg.copy(alpha = 0.86f), label = "srcBg")
     val badge = if (item.site.isSpider) "SPIDER" else "HTTP"
+    val sub = listOfNotNull(
+        cleanRemarks(item.vod.remarks).takeIf { it.isNotBlank() },
+        item.vod.year.takeIf { it.isNotBlank() && it != "0" },
+        item.vod.area.takeIf { it.isNotBlank() }
+    ).joinToString(" · ")
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(9.dp))
             .background(bg)
             .border(
                 width = if (focused) 2.dp else 1.dp,
                 color = if (focused) Gold else Color(0xFF262630),
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(9.dp)
             )
             .onFocusChanged { focused = it.isFocused }
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = "${index + 1}",
             color = if (focused) Gold else TextDim,
-            fontSize = 13.sp,
-            modifier = Modifier.padding(end = 10.dp)
+            fontSize = 12.sp,
+            modifier = Modifier.width(20.dp)
         )
-        // 源自己的封面：每个站给的图不一样（尺寸、水印、清晰度），有图才分得清谁是谁
-        Box(
-            Modifier
-                .width(38.dp)
-                .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(5.dp))
-                .background(Color(0xFF101014))
+        // 站点名不强制撑满：徽标紧跟在名字后面，右侧留给「备注 / ›」，
+        // 否则名字短的源（如「🐂【免费分享】🐂」）徽标会被推到最右边，读起来像表格。
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (item.vod.pic.isNotBlank()) {
-                AsyncImage(
-                    model = item.vod.pic,
-                    contentDescription = item.vod.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            Text(
+                text = item.site.name,
+                color = TextMain,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text = badge,
+                color = if (item.site.isSpider) Gold else Color(0xFF8FB9FF),
+                fontSize = 9.sp,
+                modifier = Modifier
+                    .border(
+                        1.dp,
+                        if (item.site.isSpider) Gold.copy(alpha = 0.55f) else Color(0x558FB9FF),
+                        RoundedCornerShape(3.dp)
+                    )
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            )
         }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = item.site.name,
-                    color = TextMain,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = badge,
-                    color = if (item.site.isSpider) Gold else Color(0xFF8FB9FF),
-                    fontSize = 9.sp,
-                    modifier = Modifier
-                        .border(1.dp, if (item.site.isSpider) Gold.copy(alpha = 0.55f) else Color(0x558FB9FF), RoundedCornerShape(3.dp))
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
-                )
-            }
-            val sub = listOfNotNull(
-                item.vod.remarks.takeIf { it.isNotBlank() },
-                item.vod.year.takeIf { it.isNotBlank() },
-                item.vod.area.takeIf { it.isNotBlank() }
-            ).joinToString(" · ")
-            if (sub.isNotBlank()) {
-                Spacer(Modifier.height(3.dp))
-                Text(sub, color = TextDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+        if (sub.isNotBlank()) {
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = sub,
+                color = TextDim,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 200.dp)
+            )
         }
-        Text(text = "剧集", color = if (focused) Gold else TextDim, fontSize = 12.sp)
-        Text(text = "  ›", color = if (focused) Gold else TextDim, fontSize = 14.sp)
+        Spacer(Modifier.width(8.dp))
+        Text(text = "›", color = if (focused) Gold else TextDim, fontSize = 15.sp)
     }
 }

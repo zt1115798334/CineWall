@@ -38,6 +38,7 @@ import com.cinewall.tv.data.withProxy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 /** 影视墙里最多铺几个 spider 站点：一个接口常有 99 个站，全铺会拖死电视。 */
@@ -285,6 +286,9 @@ class AppState(private val context: Context) {
         }
         screen = Screen.Sources
 
+        // 详情区的简介/主演不在这里补：墙上那条的 id 是别的站的货架 id，
+        // 拿它问各站 detail 只会回空壳。等下面搜索补源拿到各站**自己的 id** 之后再补。
+
         val targets = sitePool.filter { it.searchable && it.key != site.key }
         if (targets.isEmpty()) {
             aggSearching = false
@@ -297,7 +301,16 @@ class AppState(private val context: Context) {
                 searchLoader.search(targets, vod.name, limitPerSite = 12, timeoutMs = 12_000)
             }.getOrDefault(emptyList())
             val same = hits.filter { Aggregator.sameFilm(vod.name, it.vod.name) }
-            aggSources = (aggSources + same)
+
+            // 命中项带着**这个站自己的 id**，必须用它替换墙上那条「瘦条目」：
+            // 墙上那条的 id 往往只是别的站（豆瓣那种）的货架 id，拿它去问 detail 只会回空壳，
+            // 这也是之前点进详情一片空白、简介永远出不来的根因。
+            val hitBySite = same.associateBy { it.site.key }
+            val merged = aggSources.map { item ->
+                hitBySite[item.site.key]?.let { hit -> hit.copy(site = item.site) } ?: item
+            }
+            val extra = same.filter { hit -> merged.none { it.site.key == hit.site.key } }
+            aggSources = (merged + extra)
                 .distinctBy { it.site.key }
                 .map { item -> item.copy(vod = item.vod.withProxy(imgProxy)) }
             aggSearching = false
@@ -305,7 +318,47 @@ class AppState(private val context: Context) {
                 1 -> "只在「${site.name}」找到这部片"
                 else -> "在 ${aggSources.size} 个站点找到这部片"
             }
+
+            // 详情区补全：拿命中项（真实 id）并发问各站 detail，谁先带回简介/主演就用谁。
+            // 页面已经开着，信息是「长出来」的，不会卡着不让看。
+            val cands = same.take(4)
+            if (cands.isEmpty()) return@launch
+            val jobs = cands.map { item -> scope.async { runCatching { cms.detail(item.site, item.vod.id) }.getOrNull() } }
+            for (i in jobs.indices) {
+                val d = jobs[i].await()
+                android.util.Log.i(
+                    "CineWallAgg",
+                    "agg detail ${cands[i].site.key}/${cands[i].vod.id} -> " +
+                        (d?.let { "content=${it.content.length} actor=${it.actor.length} play=${it.playUrl.length}" } ?: "null")
+                )
+                if (d != null && (d.content.isNotBlank() || d.actor.isNotBlank())) {
+                    if (screen == Screen.Sources) aggVod = richerVod(vod, d).withProxy(imgProxy)
+                    break
+                }
+            }
         }
+    }
+
+    /**
+     * 用详情接口的富字段补墙上那条「瘦条目」。
+     * 采集源常把没有的字段填 `"0"`（评分 0、年份 0），这种占位值一律当空处理，
+     * 否则详情区会出现「评分：0」这种一眼假的文案。
+     */
+    private fun richerVod(base: Vod, d: Vod?): Vod {
+        if (d == null) return base
+        fun blankScore(s: String) = s.trim().let { if (it == "0" || it == "0.0" || it == "0.00") "" else it }
+        return base.copy(
+            pic = base.pic.ifBlank { d.pic },
+            backdrop = base.backdrop.ifBlank { d.backdrop },
+            remarks = base.remarks.ifBlank { d.remarks },
+            year = base.year.ifBlank { d.year }.let { if (it == "0") "" else it },
+            area = base.area.ifBlank { d.area },
+            typeName = base.typeName.ifBlank { d.typeName },
+            actor = d.actor.ifBlank { base.actor },
+            director = d.director.ifBlank { base.director },
+            content = d.content.ifBlank { base.content },
+            score = blankScore(d.score).ifBlank { blankScore(base.score) }
+        )
     }
 
     /** 从来源页选一个源 → 进详情。没线路的条目必须补一次 detail，否则详情页是空的。 */
