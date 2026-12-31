@@ -94,7 +94,11 @@ data class SourcedVod(val vod: Vod, val site: TvSite)
 /** 一次影视墙装配的产物：行 + 各站点的分类，分类页要用。 */
 data class WallBuild(
     val rows: List<WallRow>,
-    val classes: Map<String, List<VodClass>>
+    val classes: Map<String, List<VodClass>>,
+    /** 参与探测但没出片的站点数：直接写进状态栏，别让用户对着空行猜原因。 */
+    val noGood: Int = 0,
+    /** 参与探测的站点总数。 */
+    val probed: Int = 0
 )
 
 data class Episode(val name: String, val url: String)

@@ -850,9 +850,23 @@ class AppState(private val context: Context) {
                         siteClasses = siteClasses + built.classes
                         withContext(Dispatchers.IO) { WallCache.save(context, wallSources) }
                         status = "影视墙就绪：${rows.sumOf { row -> row.items.size }} 部片" +
-                            "（${wallSources.size} 个源合并去重）" + proxyNote()
+                            "（${wallSources.size} 个源合并去重" +
+                            (if (built.noGood > 0) "，${built.noGood}/${built.probed} 个源无响应" else "") +
+                            "）" + proxyNote()
                     }
-                    .onFailure { status = "影视墙生成失败：${it.message}" }
+                    .onFailure { e ->
+                        // 已经出片的源不许被整面判死：全量收尾阶段只要有一个迟到协程
+                        // 抛出来（真机实测是 Channel was closed），旧逻辑会把 rows 停在空态、
+                        // 状态改成「生成失败」，用户看到的就是一面空墙。
+                        if (live.isNotEmpty()) {
+                            rows = publishWall(live.values.toList())
+                            status = "影视墙部分就绪：${live.size} 个源 / " +
+                                "${rows.sumOf { row -> row.items.size }} 部片，其余源暂未响应"
+                            withContext(Dispatchers.IO) { WallCache.save(context, wallSources) }
+                        } else {
+                            status = "影视墙生成失败：${e.message}"
+                        }
+                    }
             } else if (spiderSites.isNotEmpty()) {
                 // 已经有墙（缓存/增强墙）时也要刷新 spider 货架，但**必须照样流式**并回写进度：
                 // 之前这里是一次性的 build()，界面上从头到尾只显示「正在后台刷新…」，

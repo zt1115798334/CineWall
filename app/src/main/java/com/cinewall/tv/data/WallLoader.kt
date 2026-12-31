@@ -1,9 +1,12 @@
 package com.cinewall.tv.data
 
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -41,8 +44,8 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
         /** spider 的 ext 兜底（当 HTTP 站再取一次）给的时间，比主超时更短。 */
         private const val FALLBACK_TIMEOUT_MS = 8_000L
 
-        /** 参与影视墙的 spider 站上限（用户从饭太硬里挑的站通常在头几个）。 */
-        private const val SPIDER_LIMIT = 12
+        /** 参与影视墙的 spider 站上限。饭太硬单仓实测 16 站，取 24 保证「所有源都上墙」。 */
+        private const val SPIDER_LIMIT = 24
 
         /** 一批里同时跑几个 spider 站：平板 CPU 弱，6 个一批比 12 个全开更快出结果。 */
         private const val SPIDER_BATCH = 6
@@ -69,19 +72,37 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
 
         // 谁先回来谁先上墙：所有站同时发车，结果统一塞进 channel，
         // 主循环收到一条就回调一条 —— 首屏感知时间等于「最快那个站」而不是「最慢那个站」。
+        //
+        // 关键：抓取协程**不能挂在这个 coroutineScope 上**。spider 是 JVM 阻塞调用
+        // （反射进加固包、里面自己发 OkHttp），协程超时只是「不再等它」，线程照跑。
+        // 主循环收尾后 channel 已 close，这些迟到的 send() 会抛 ClosedSendChannelException
+        // 并顺着 coroutineScope 冒到调用方 —— 真机上表现为
+        // 「影视墙生成失败：Channel was closed」，已经出片的行也被判成失败清空。
+        // 所以：独立 SupervisorJob + 一律 trySend，晚到的结果安静丢弃。
         val out = Channel<Probe>(Channel.UNLIMITED)
+        val workers = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        fun emit(probe: Probe) {
+            out.trySend(probe)
+        }
+
         http.forEach { site ->
-            launch(Dispatchers.IO) { out.send(probe(site, perRow)) }
+            workers.launch {
+                emit(runCatching { probe(site, perRow) }.getOrElse { Probe(site, null, emptyList()) })
+            }
         }
         // spider 仍要分批：同时 init 12 个加固包会互相抢 CPU，分批反而更快出结果
         spiders.withIndex().chunked(SPIDER_BATCH).forEach { batch ->
-            launch(Dispatchers.IO) {
+            workers.launch {
                 val batchProbes = batch
                     .map { (index, site) ->
-                        async(Dispatchers.IO) { probe(site, perRow, wantClasses = index < SPIDER_CLASS_CARRIER) }
+                        async {
+                            runCatching { probe(site, perRow, wantClasses = index < SPIDER_CLASS_CARRIER) }
+                                .getOrElse { Probe(site, null, emptyList()) }
+                        }
                     }
                     .awaitAll()
-                batchProbes.forEach { out.send(it) }
+                batchProbes.forEach { emit(it) }
             }
         }
 
@@ -91,20 +112,30 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
         // 一两个卡死的源就能把整面墙拖到两分钟之后。够 4 行之后只再等 [GRACE_MS]，
         // 剩下的站随后再回来也不会补上墙（下轮刷新会带上），但首屏能立刻可用。
         var got = 0
+        var rowsGot = 0
         while (got < expected) {
-            val wait = if (got >= 4) GRACE_MS else SPIDER_TIMEOUT_MS * 3
+            // 已经出片的行越多，越没理由继续为烂站干等：4 行就只再给 GRACE_MS。
+            val wait = when {
+                rowsGot >= 4 -> GRACE_MS
+                rowsGot >= 2 -> GRACE_MS * 2
+                else -> SPIDER_TIMEOUT_MS * 3
+            }
             val probe = withTimeoutOrNull(wait) { out.receive() } ?: break
             got++
+            if (probe.row != null) rowsGot++
             results += probe
             probe.row?.let { row -> onRow?.invoke(row, mapOf(probe.site.key to probe.classes)) }
         }
         out.close()
+        // 晚到的结果 trySend 到已关闭的 channel 只会被静默丢弃，这里顺手收掉还挂着的协程。
+        workers.cancel()
 
         val classes = LinkedHashMap<String, List<VodClass>>()
         results.forEach { probe ->
             if (probe.classes.isNotEmpty()) classes[probe.site.key] = probe.classes
         }
-        WallBuild(results.mapNotNull { it.row }, classes)
+        val rows = results.mapNotNull { it.row }
+        WallBuild(rows, classes, noGood = maxOf(expected - rows.size, 0), probed = expected)
     }
 
     private suspend fun probe(site: TvSite, perRow: Int, wantClasses: Boolean = false): Probe {
