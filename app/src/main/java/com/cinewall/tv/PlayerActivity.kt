@@ -142,10 +142,13 @@ class PlayerActivity : ComponentActivity() {
     /** 当前可切换的轨道（音轨/字幕）：ExoPlayer 解出轨道才有内容，点开弹层时读它。 */
     private val tracksState = mutableStateOf<Tracks?>(null)
     /** 外挂字幕地址（srt/ass/vtt）：网盘片九成靠它，内嵌轨道常常是空的。 */
-    private val subtitleState = mutableStateOf(Store.subtitleUrl(this))
+    // 不能在字段初始化里读 Store：那时 Activity 还没 attachBaseContext，this 的 mBase 是 null，
+    // getSharedPreferences 直接 NPE，Activity 连创建都完不成（表现就是点播放立刻闪退）。
+    // 真实值在 onCreate 里填。
+    private val subtitleState = mutableStateOf("")
 
     /** 起播失败自动降级：默认开。三级顺序 = 重试当前线路 → 换下一条线路 → 换下一个源。 */
-    private val autoFallback = mutableStateOf(Store.autoFallback(this))
+    private val autoFallback = mutableStateOf(true)
     /** 这一集已经自动救过几次：到 3 次就停手，避免在坏源之间无限打转。 */
     private var rescueCount = 0
     /** 上一次自动救火的原因，写在 HUD 上让用户看得见「它替我做了什么」。 */
@@ -174,6 +177,9 @@ class PlayerActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         SpiderRuntime.attach(applicationContext)
+        // 到这里 Context 才真正可用（见 subtitleState 上面的注释）
+        subtitleState.value = Store.subtitleUrl(this)
+        autoFallback.value = Store.autoFallback(this)
 
         val url = intent.getStringExtra(EXTRA_URL).orEmpty()
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
