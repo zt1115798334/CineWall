@@ -99,6 +99,8 @@ fun ConfigScreen(state: AppState) {
     var wallpaper by remember { mutableStateOf(state.wallpaperUrl) }
     var userAgent by remember { mutableStateOf(state.playerUserAgent) }
     var showHistory by remember { mutableStateOf(false) }
+    // 诊断/探测日志默认收起：这段动辄几十行，铺在上面会把「数据/显示/关于与更新」顶到屏幕外
+    var showDiag by remember { mutableStateOf(false) }
     var importNote by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     // 电视/盒子上敲长地址基本不可行，FongMi 的地址弹窗里有「选择」按钮就是为这个：
@@ -134,7 +136,10 @@ fun ConfigScreen(state: AppState) {
             .padding(horizontal = Ui.pagePad, vertical = Ui.pagePadY)
     ) {
         Text("设置", color = Gold, fontSize = Ui.headerSp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
+        // 版本与更新放在第一屏最上面：这一页很长，之前它被压在最底下（几十屏之后），
+        // 真机上按「设置→关于与更新」根本找不到。
+        UpdatePanel(state)
+        Spacer(Modifier.height(10.dp))
         Text(
             "两处都可留空：只填资源接口 = 直连源站；只填增强服务 = 走 MediaFusion 的墙。\n" +
                 "资源接口支持 TVBox type 0（XML CMS）/ type 1（JSON CMS）/ type 3（Java Spider）；多仓会自动展开；" +
@@ -754,91 +759,107 @@ fun ConfigScreen(state: AppState) {
             )
         }
 
-        if (state.configCandidates.isNotEmpty()) {
+        // 抓取诊断（导航页探测 + spider 包状态）默认收起。
+        // 之前这两块直接铺在这里，几十行日志把「数据 / 显示 / 关于与更新」顶到了屏幕外，
+        // 真机上表现为「设置页滑不到底」。需要排障时点一下再展开。
+        if (state.configCandidates.isNotEmpty() || state.spiderSources.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
-            Text(
-                "导航页入口（${state.configCandidates.size}）",
-                color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold
-            )
-            state.configCandidates.forEach { c ->
-                val counts = buildString {
-                    if (c.sites > 0) append("${c.sites} 站")
-                    if (c.spiders > 0) {
-                        if (isNotEmpty()) append(" + ")
-                        append("${c.spiders} spider")
+            val head = buildString {
+                append("抓取诊断")
+                if (state.configCandidates.isNotEmpty()) append(" · 入口 ${state.configCandidates.size}")
+                if (state.spiderSources.isNotEmpty()) append(" · spider ${state.spiderSources.size}")
+                append(if (showDiag) "（点此收起）" else "（点此展开）")
+            }
+            TextButton(onClick = { showDiag = !showDiag }) {
+                Text(if (showDiag) "▾ $head" else "▸ $head", color = Color(0xFFE0B17A), fontSize = 13.sp)
+            }
+            if (showDiag) {
+            if (state.configCandidates.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "导航页入口（${state.configCandidates.size}）",
+                    color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold
+                )
+                state.configCandidates.forEach { c ->
+                    val counts = buildString {
+                        if (c.sites > 0) append("${c.sites} 站")
+                        if (c.spiders > 0) {
+                            if (isNotEmpty()) append(" + ")
+                            append("${c.spiders} spider")
+                        }
+                        if (isEmpty()) append("0 站")
                     }
-                    if (isEmpty()) append("0 站")
+                    Text(
+                        text = (if (c.ok) "✓ " else "✗ ") + "$counts · ${c.note}\n${c.url}",
+                        color = if (c.ok) Color(0xFF9FB08A) else Color(0xFFB08A80),
+                        fontSize = 11.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Text(
-                    text = (if (c.ok) "✓ " else "✗ ") + "$counts · ${c.note}\n${c.url}",
-                    color = if (c.ok) Color(0xFF9FB08A) else Color(0xFFB08A80),
-                    fontSize = 11.sp,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
-                )
             }
-        }
 
-        if (state.spiderSources.isNotEmpty()) {
-            Spacer(Modifier.height(14.dp))
-            val ran = state.spiderStatus.size
-            Text(
-                if (ran == 0) "已识别 Java Spider（${state.spiderSources.size}，尚未运行）"
-                else "已识别 Java Spider（${state.spiderSources.size}，已跑 $ran）",
-                color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(6.dp))
-            state.spiderSources.take(20).forEach { spider ->
+            if (state.spiderSources.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                val ran = state.spiderStatus.size
                 Text(
-                    text = "· ${spider.name}  [${spider.className}]",
-                    color = Color(0xFFE0B17A),
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    if (ran == 0) "已识别 Java Spider（${state.spiderSources.size}，尚未运行）"
+                    else "已识别 Java Spider（${state.spiderSources.size}，已跑 $ran）",
+                    color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold
                 )
-                val outcome = state.spiderStatus["sp_${spider.key}"]
-                Text(
-                    text = outcome ?: when {
-                        spider.spiderUrl.isBlank() -> "未提供 spider 包地址"
-                        spider.md5.isNotBlank() -> "包：${spider.spiderUrl} · MD5 ${spider.md5}"
-                        else -> "包：${spider.spiderUrl}"
-                    },
-                    color = when {
-                        outcome == null -> TextDim
-                        outcome.startsWith("✓") -> Color(0xFF9FB08A)
-                        else -> Color(0xFFB08A80)
-                    },
-                    fontSize = 10.sp,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (state.spiderSources.size > 20) {
-                Text("另有 ${state.spiderSources.size - 20} 个未展开", color = TextDim, fontSize = 11.sp)
-            }
-            Text(
-                "说明：spider 包按配置的 MD5 校验后加载，包内 Init.init 与站点 ext 都会传给它；" +
-                    "影视墙只会铺前 12 个 spider 站点（99 个全铺会拖死电视）。" +
-                    "spider 跑不起来时会自动拿 ext 里的采集地址按 HTTP CMS 再试一次。",
-                color = Color(0xFFE09A72),
-                fontSize = 11.sp
-            )
-            if (state.spiderAbi.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
-                Text(state.spiderAbi, color = Color(0xFF9FB08A), fontSize = 11.sp)
-                if (state.spiderJarInfo.isNotBlank()) {
-                    Text("包：${state.spiderJarInfo}", color = TextDim, fontSize = 11.sp, maxLines = 2)
+                state.spiderSources.take(20).forEach { spider ->
+                    Text(
+                        text = "· ${spider.name}  [${spider.className}]",
+                        color = Color(0xFFE0B17A),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val outcome = state.spiderStatus["sp_${spider.key}"]
+                    Text(
+                        text = outcome ?: when {
+                            spider.spiderUrl.isBlank() -> "未提供 spider 包地址"
+                            spider.md5.isNotBlank() -> "包：${spider.spiderUrl} · MD5 ${spider.md5}"
+                            else -> "包：${spider.spiderUrl}"
+                        },
+                        color = when {
+                            outcome == null -> TextDim
+                            outcome.startsWith("✓") -> Color(0xFF9FB08A)
+                            else -> Color(0xFFB08A80)
+                        },
+                        fontSize = 10.sp,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                if (state.spiderDiagPath.isNotBlank()) {
-                    Text("诊断文件：${state.spiderDiagPath}", color = Color(0xFF9FB08A), fontSize = 11.sp, maxLines = 2)
+                if (state.spiderSources.size > 20) {
+                    Text("另有 ${state.spiderSources.size - 20} 个未展开", color = TextDim, fontSize = 11.sp)
                 }
+                Text(
+                    "说明：spider 包按配置的 MD5 校验后加载，包内 Init.init 与站点 ext 都会传给它；" +
+                        "影视墙只会铺前 12 个 spider 站点（99 个全铺会拖死电视）。" +
+                        "spider 跑不起来时会自动拿 ext 里的采集地址按 HTTP CMS 再试一次。",
+                    color = Color(0xFFE09A72),
+                    fontSize = 11.sp
+                )
+                if (state.spiderAbi.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(state.spiderAbi, color = Color(0xFF9FB08A), fontSize = 11.sp)
+                    if (state.spiderJarInfo.isNotBlank()) {
+                        Text("包：${state.spiderJarInfo}", color = TextDim, fontSize = 11.sp, maxLines = 2)
+                    }
+                    if (state.spiderDiagPath.isNotBlank()) {
+                        Text("诊断文件：${state.spiderDiagPath}", color = Color(0xFF9FB08A), fontSize = 11.sp, maxLines = 2)
+                    }
+                }
+            }
             }
         }
 
         DataPanel(state)
 
         DisplayPanel(state)
-        UpdatePanel(state)
 
         if (state.sites.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))
@@ -1026,6 +1047,22 @@ private fun DisplayPanel(state: AppState) {
         TextButton(onClick = { state.toggleForceCompact() }) {
             Text(if (state.forceCompact) "已开启 · 点此关闭" else "已关闭 · 点此开启", color = Gold, fontSize = 13.sp)
         }
+    }
+    // 首页内容口径：默认只摆影视，跟影视仓一致；关掉会把音乐/MV/教程类条目一起铺上来
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("首页只摆影视", color = TextDim, fontSize = 13.sp)
+        Spacer(Modifier.width(10.dp))
+        TextButton(onClick = { state.toggleFilmOnly() }) {
+            Text(
+                if (state.filmOnly) "已开启 · 点此关闭" else "已关闭 · 点此开启",
+                color = Gold, fontSize = 13.sp
+            )
+        }
+        Text(
+            if (state.filmOnly) "音乐/MV/有声书/教程类站点不进墙"
+            else "大合集原始形态：音乐、教程也会出现在墙上",
+            color = TextDim, fontSize = 11.sp
+        )
     }
 }
 

@@ -8,6 +8,7 @@ object Store {
     private const val KEY_CONFIG = "config_url"
     private const val KEY_SERVER = "server_url"
     private const val KEY_COMPACT = "force_compact"
+    private const val KEY_FILM_ONLY = "film_only"
     private const val KEY_PARSES = "parses_json"
     private const val KEY_QUARK = "quark_cookie"
     private const val KEY_BAIDU = "baidu_bduss"
@@ -62,6 +63,16 @@ object Store {
 
     fun saveForceCompact(context: Context, value: Boolean) {
         sp(context).edit().putBoolean(KEY_COMPACT, value).apply()
+    }
+
+    /**
+     * 首页只摆影视：默认开。
+     * 关掉之后音乐/MV/有声书/教程类条目也会上墙（饭太硬那类大合集接口的原始面貌）。
+     */
+    fun filmOnly(context: Context): Boolean = sp(context).getBoolean(KEY_FILM_ONLY, true)
+
+    fun saveFilmOnly(context: Context, value: Boolean) {
+        sp(context).edit().putBoolean(KEY_FILM_ONLY, value).apply()
     }
 
     // ---------------------------------------------------------------- 解析接口 / 网盘凭证

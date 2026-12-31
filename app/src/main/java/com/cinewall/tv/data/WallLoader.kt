@@ -80,17 +80,23 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
      *             让下一轮的 [rank] 有依据。
      * @param onRow 每出来一行就回调一次，墙可以边加载边铺（首屏感知时间从「最慢那个站」
      *              降到「最快那个站」）。回调在调用者线程，UI 侧自行切主线程。
+     * @param filmOnly 只铺影视：站点名命中音乐/MV/有声书/教程/壁纸这类站点直接不参与铺墙
+     *                 （见 [ContentFilter]）。关掉就是大合集接口的原始面貌。
      */
     suspend fun build(
         sites: List<TvSite>,
         perRow: Int = 30,
         rank: ((TvSite) -> Double)? = null,
         onStat: ((String, Int, Int, Long) -> Unit)? = null,
+        // filmOnly 必须排在 onRow 之前：Kotlin 的尾随 lambda 只能绑到最后一个参数，
+        // 放到最后会让 `build(...) { row, classes -> }` 直接编译不过。
+        filmOnly: Boolean = true,
         onRow: ((WallRow, Map<String, List<VodClass>>) -> Unit)? = null
     ): WallBuild = coroutineScope {
-        val http = sites.filter { !it.isSpider }
+        val usable = if (filmOnly) sites.filterNot { ContentFilter.badSite(it.name) } else sites
+        val http = usable.filter { !it.isSpider }
         // 名额有限，先紧着"上一轮真出过片"的站跑；从没跑过的排在中段，上次 0 部片的沉底。
-        val spiders = sites.filter { it.isSpider }
+        val spiders = usable.filter { it.isSpider }
             .sortedByDescending { site -> runCatching { rank?.invoke(site) ?: 0.0 }.getOrDefault(0.0) }
             .take(SPIDER_LIMIT)
 

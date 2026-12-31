@@ -25,6 +25,24 @@ object Aggregator {
 
     private val PUNCT = Regex("[\\s·:：~!！?？,，.。'\"“”‘’_\\-—+/\\\\|@#&*]")
 
+    /**
+     * 拿去搜索用的「人话片名」：把采集站贴在名字上的标签剥掉，但保留空格与大小写。
+     *
+     * 真机日志里的片名长这样：`【国剧】明日乐园.更12`、`【台剧】樱笋.更08（樱笋年光）`，
+     * 拿整串去豆瓣/站内搜索必然零结果——墙上那些黑格子就是这么来的。
+     * [nameKey] 是给「同一部片」比对用的（不留空格、全小写），不适合当搜索词；
+     * 搜索单独走这一份：去括号注释 + 去结尾的「.更12 / 更新至12集 / 全24集 / 第2季」。
+     */
+    fun cleanName(raw: String): String {
+        var s = raw
+        repeat(2) { s = NOISE.fold(s) { acc, re -> re.replace(acc, "") } }
+        // 只剥「结尾」的更新标记，避免把《更好的人》这类片名里的「更」也吃掉
+        s = Regex("(?i)[\\s.·、_-]*更(新至|至|新)?\\s*[0-9一二三四五六七八九十百]+\\s*[集话話]?\\s*$").replace(s, "")
+        s = Regex("(?i)[\\s.·、_-]*全\\s*[0-9]+\\s*[集话話]\\s*$").replace(s, "")
+        s = Regex("第[0-9一二三四五六七八九十]+[季部]\\s*$").replace(s, "")
+        return s.trim().trim('.', '·', '-', '_', '、', '　')
+    }
+
     /** 干净片名：小写、去装噪音、去标点、去空白。 */
     fun nameKey(raw: String): String {
         var s = raw.lowercase()
@@ -86,13 +104,16 @@ object Aggregator {
      * 为什么不在原来的分行里就地合并：行标题是站点名，把 B 站的卡并到 A 站那行下面会张冠李戴。
      * 所以聚合单独成行放到最上面，下面照样保留各源自己的货架，两种看法并存。
      */
-    fun aggregateRow(rows: List<WallRow>, limit: Int = 60): WallRow? {
+    fun aggregateRow(rows: List<WallRow>, limit: Int = 60, filmOnly: Boolean = true): WallRow? {
         if (rows.size < 2) return null
         val groups = LinkedHashMap<String, MutableList<SourcedVod>>()
         rows.forEach { row ->
             row.items.forEach { vod ->
                 val key = nameKey(vod.name)
                 if (key.isEmpty()) return@forEach
+                // 音乐/MV/教程这类条目不该出现在影视墙上：聚合前先挑一遍，
+                // 否则它们会顶着首字占位混在电影中间（饭太硬大合集接口的真实面貌）。
+                if (filmOnly && ContentFilter.badItem(vod.name, vod.typeName, row.site.name)) return@forEach
                 groups.getOrPut(key) { mutableListOf() }.add(SourcedVod(vod, row.site))
             }
         }

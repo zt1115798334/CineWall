@@ -24,10 +24,10 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 object PosterFiller {
 
-    private const val MAX_ITEMS = 120
-    private const val CONCURRENCY = 8
+    private const val MAX_ITEMS = 300
+    private const val CONCURRENCY = 10
     private const val PER_SEARCH_MS = 7_000L
-    private const val SITES_PER_ITEM = 3
+    private const val SITES_PER_ITEM = 2
 
     /** 站内全都空手时的外部兜底：豆瓣的联想接口，TVBox 圈里最常用的免费图源。 */
     private const val DOUBAN_SUGGEST = "https://movie.douban.com/j/subject_suggest?q="
@@ -99,20 +99,27 @@ object PosterFiller {
             if (detail != null && detail.pic.isNotBlank()) return detail.pic
         }
         val name = vod.name
+        // 采集站常把标签贴在片名上（`【国剧】明日乐园.更12`），拿整串去搜必然零结果。
+        // 所以先搜「人话片名」，再不济才用原名再试一次。
+        val queries = listOf(Aggregator.cleanName(name), name).distinct().filter { it.isNotBlank() }
         // 豆瓣先试：那批「全站都不带图」的新剧只有它有，而且比逐站搜索快得多
-        val db = douban(name)
-        if (db.isNotBlank()) {
-            android.util.Log.d("CineWallPoster", "豆瓣命中 $name")
-            return db
-        }
-        for (site in sites.take(SITES_PER_ITEM)) {
-            val page = withTimeoutOrNull(PER_SEARCH_MS) {
-                runCatching { cms.search(site, name, 1) }.getOrNull()
-            } ?: continue
-            val hit = page.list.firstOrNull {
-                it.pic.isNotBlank() && Aggregator.sameFilm(it.name, name)
+        for (q in queries) {
+            val db = douban(q)
+            if (db.isNotBlank()) {
+                android.util.Log.d("CineWallPoster", "豆瓣命中 $q")
+                return db
             }
-            if (hit != null) return hit.pic
+        }
+        for (q in queries) {
+            for (site in sites.take(SITES_PER_ITEM)) {
+                val page = withTimeoutOrNull(PER_SEARCH_MS) {
+                    runCatching { cms.search(site, q, 1) }.getOrNull()
+                } ?: continue
+                val hit = page.list.firstOrNull {
+                    it.pic.isNotBlank() && Aggregator.sameFilm(it.name, name)
+                }
+                if (hit != null) return hit.pic
+            }
         }
         android.util.Log.d("CineWallPoster", "无图 $name（站内+豆瓣都没找到）")
         return ""

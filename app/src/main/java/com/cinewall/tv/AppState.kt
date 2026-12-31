@@ -173,6 +173,26 @@ class AppState(private val context: Context) {
         Store.saveForceCompact(context, forceCompact)
     }
 
+    /**
+     * 首页只摆影视（默认开）。
+     * 饭太硬这类大合集接口里混着音乐/MV/有声书/盒子教程站，不拦一遍墙上就会冒出
+     * 「程响无损」「电视安装权限」这种首字黑格子 —— 影视仓首页之所以干净，
+     * 是因为它只吃影视源。关掉这一项就是原始的大合集。
+     */
+    var filmOnly by mutableStateOf(Store.filmOnly(context))
+        private set
+
+    fun toggleFilmOnly() {
+        filmOnly = !filmOnly
+        Store.saveFilmOnly(context, filmOnly)
+        // 立刻按新口径重算一遍墙，不用等下一轮拉源
+        if (wallSources.isNotEmpty()) {
+            rows = publishWall(wallSources)
+            status = "${rows.sumOf { it.items.size }} 部片 · ${wallSources.size} 源" +
+                (if (filmOnly) " · 仅影视" else " · 含音乐/教程")
+        }
+    }
+
     /** 海报尺寸档：0 小 / 1 中 / 2 大（对齐 FongMi 设置页的「图片尺寸」）。 */
     var imageSize by mutableStateOf(Store.imageSize(context))
         private set
@@ -1143,7 +1163,8 @@ class AppState(private val context: Context) {
                     wallLoader.build(
                         targets,
                         rank = { site -> Store.siteRank(context, site.key) },
-                        onStat = { key, count, picRate, ms -> recordSiteStat(key, count, picRate, ms) }
+                        onStat = { key, count, picRate, ms -> recordSiteStat(key, count, picRate, ms) },
+                        filmOnly = filmOnly
                     ) { row, classes ->
                         live[row.site.key] = row.copy(items = row.items.withProxy(imgProxy))
                         siteClasses = siteClasses + classes
@@ -1185,7 +1206,8 @@ class AppState(private val context: Context) {
                     wallLoader.build(
                         spiderSites,
                         rank = { site -> Store.siteRank(context, site.key) },
-                        onStat = { key, count, picRate, ms -> recordSiteStat(key, count, picRate, ms) }
+                        onStat = { key, count, picRate, ms -> recordSiteStat(key, count, picRate, ms) },
+                        filmOnly = filmOnly
                     ) { row, classes ->
                         live[row.site.key] = row.copy(items = row.items.withProxy(imgProxy))
                         siteClasses = siteClasses + classes
@@ -1240,7 +1262,7 @@ class AppState(private val context: Context) {
         keepPics(wallSources)
         val rowsOnly = sources.filter { !it.aggregate }
         wallSources = rowsOnly
-        val agg = Aggregator.aggregateRow(rowsOnly, limit = AGG_LIMIT) ?: return rowsOnly
+        val agg = Aggregator.aggregateRow(rowsOnly, limit = AGG_LIMIT, filmOnly = filmOnly) ?: return rowsOnly
         // 一行里横着塞 200 张卡既滑不到头也看不出内容：按屏切成多行铺成网格，
         // 纵向滚动就是「整面影视墙」。
         // 续屏的 title 置空（标题只挂在第一屏），但每段必须带 uid：
@@ -1277,9 +1299,12 @@ class AppState(private val context: Context) {
     /** 把 [PosterStore] 里已经补到的封面贴回卡片：冷启动进墙就直接有图，不用再等一轮搜索。 */
     private fun List<WallRow>.withStoredPosters(): List<WallRow> = map { row ->
         row.copy(items = row.items.map { vod ->
-            if (vod.pic.isNotBlank()) vod
-            else PosterStore.get(Aggregator.nameKey(vod.name)).takeIf { it.isNotBlank() }
-                ?.let { vod.copy(pic = it) } ?: vod
+            val key = Aggregator.nameKey(vod.name)
+            // 已知打不开的图当成没有：留着它只会让这张卡永远是首字占位
+            val cur = if (vod.pic.isNotBlank() && !PosterStore.isBad(key)) vod.pic else ""
+            if (cur.isNotBlank()) vod
+            else PosterStore.get(key).takeIf { it.isNotBlank() }
+                ?.let { vod.copy(pic = it) } ?: vod.copy(pic = "")
         })
     }
 

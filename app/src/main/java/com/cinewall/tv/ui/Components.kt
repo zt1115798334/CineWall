@@ -70,6 +70,14 @@ fun PosterCard(
                     model = vod.pic,
                     contentDescription = vod.name,
                     contentScale = ContentScale.Crop,
+                    // 图「有地址但拉不动」（图床 403、地址过期）时记一笔：
+                    // 下一轮重算墙会把这张当没有，交给海报补全重新找一张，
+                    // 而不是让这张卡永远停在首字占位上。
+                    onError = {
+                        com.cinewall.tv.data.PosterStore.markBad(
+                            com.cinewall.tv.data.Aggregator.nameKey(vod.name)
+                        )
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -105,7 +113,7 @@ fun PosterCard(
             }
         }
         Text(
-            text = vod.name,
+            text = com.cinewall.tv.data.Aggregator.cleanName(vod.name),
             color = TextMain,
             fontSize = 13.sp,
             maxLines = 1,

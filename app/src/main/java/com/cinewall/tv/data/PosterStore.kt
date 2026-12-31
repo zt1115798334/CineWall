@@ -37,24 +37,50 @@ object PosterStore {
     fun markMiss(nameKey: String) {
         if (nameKey.isEmpty()) return
         runCatching {
-            sp?.edit()?.putString("!$nameKey", System.currentTimeMillis().toString())?.apply()
+            sp?.edit()?.putString(missKey(nameKey), System.currentTimeMillis().toString())?.apply()
         }
     }
 
     fun isMiss(nameKey: String): Boolean =
-        nameKey.isNotEmpty() && runCatching { sp?.getString("!$nameKey", null) != null }.getOrDefault(false)
+        nameKey.isNotEmpty() && runCatching { sp?.getString(missKey(nameKey), null) != null }.getOrDefault(false)
 
     /** 上次"搜过没图"到现在多久了。老版本记的是 "1"，当作很久以前，允许立刻重试。 */
     fun missAgeMs(nameKey: String): Long {
-        val raw = runCatching { sp?.getString("!$nameKey", null) }.getOrNull() ?: return Long.MAX_VALUE
+        val raw = runCatching { sp?.getString(missKey(nameKey), null) }.getOrNull() ?: return Long.MAX_VALUE
         val at = raw.toLongOrNull() ?: return Long.MAX_VALUE
         return (System.currentTimeMillis() - at).coerceAtLeast(0L)
     }
 
+    /**
+     * miss 记录的键带版本号：0.28.5 换掉了「拿整串带标签片名去搜」的旧逻辑，
+     * 旧版本记下的 miss（`!某片`）现在必须全部失效 —— 否则升级后那批黑格子要等 7 天
+     * 过期才会再试一次，用户看到的就是「升级了还是没图」。
+     */
+    private fun missKey(nameKey: String) = "!v2:$nameKey"
+
     fun put(nameKey: String, pic: String) {
         if (nameKey.isEmpty() || pic.isBlank()) return
-        runCatching { sp?.edit()?.putString(nameKey, pic)?.apply() }
+        // 换到新图就把「上次这张图打不开」的坏图标记一起清掉
+        runCatching { sp?.edit()?.putString(nameKey, pic)?.remove(badKey(nameKey))?.apply() }
     }
+
+    /**
+     * 图「有地址但打不开」的标记（防盗链 403 / 图床挂 / 地址过期）。
+     *
+     * 墙上大量黑格子其实不是「没有 pic」，而是「pic 给了但拉不动」：
+     * 卡片那边一加载失败就记一笔，下一轮重算墙时把这张图当成没有，
+     * 交给 [PosterFiller] 重新去详情页/豆瓣找一张 —— 否则这部片永远是一个大字。
+     */
+    fun markBad(nameKey: String) {
+        if (nameKey.isEmpty()) return
+        runCatching { sp?.edit()?.remove(nameKey)?.putString(badKey(nameKey), "1")?.apply() }
+    }
+
+    fun isBad(nameKey: String): Boolean =
+        nameKey.isNotEmpty() && runCatching { sp?.getString(badKey(nameKey), null) != null }.getOrDefault(false)
+
+    /** 坏图标记也带版本：换过取图逻辑之后旧结论不该继续生效。 */
+    private fun badKey(nameKey: String) = "?v2bad:$nameKey"
 
     /** 已收录多少条，设置页「海报库」用得上。 */
     fun size(): Int = runCatching { sp?.all?.size ?: 0 }.getOrDefault(0)
