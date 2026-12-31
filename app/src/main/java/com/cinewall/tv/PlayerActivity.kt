@@ -124,6 +124,15 @@ class PlayerActivity : ComponentActivity() {
     private val tracksState = mutableStateOf<Tracks?>(null)
     /** 外挂字幕地址（srt/ass/vtt）：网盘片九成靠它，内嵌轨道常常是空的。 */
     private val subtitleState = mutableStateOf(Store.subtitleUrl(this))
+
+    /** 起播失败自动降级：默认开。三级顺序 = 重试当前线路 → 换下一条线路 → 换下一个源。 */
+    private val autoFallback = mutableStateOf(Store.autoFallback(this))
+    /** 这一集已经自动救过几次：到 3 次就停手，避免在坏源之间无限打转。 */
+    private var rescueCount = 0
+    /** 上一次自动救火的原因，写在 HUD 上让用户看得见「它替我做了什么」。 */
+    private val rescueNote = mutableStateOf("")
+    private var bufferingSince = 0L
+    private var rescuing = false
     private val scaleState = mutableIntStateOf(0)
     private val posMs = mutableLongStateOf(0L)
     private val durMs = mutableLongStateOf(0L)
@@ -173,7 +182,9 @@ class PlayerActivity : ComponentActivity() {
         player = exo
         exo.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                errorText.value = "${error.errorCodeName}：${error.message.orEmpty().take(140)}"
+                val message = "${error.errorCodeName}：${error.message.orEmpty().take(120)}"
+                errorText.value = message
+                recover(message)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -184,6 +195,15 @@ class PlayerActivity : ComponentActivity() {
                 if (state == Player.STATE_READY) {
                     errorText.value = null
                     durMs.longValue = exo.duration.coerceAtLeast(0L)
+                    // 播出画面才算成功：到这里才清零，免得「失败→重试→再失败」被当成成功
+                    rescueCount = 0
+                    rescuing = false
+                    bufferingSince = 0L
+                }
+                if (state == Player.STATE_BUFFERING && bufferingSince == 0L) {
+                    bufferingSince = System.currentTimeMillis()
+                } else if (state != Player.STATE_BUFFERING) {
+                    bufferingSince = 0L
                 }
                 if (state == Player.STATE_ENDED) autoNext()
             }
@@ -361,6 +381,7 @@ class PlayerActivity : ComponentActivity() {
                 errorText.value = "「${source.site.name}」这个源没有可用线路，换别的源试试"
                 return@launch
             }
+            rescuing = false
             sessionState.value = session.copy(
                 site = SessionSite.of(site),
                 vodId = source.vodId,
@@ -376,6 +397,66 @@ class PlayerActivity : ComponentActivity() {
     private fun switchLine(index: Int) {
         sheet.value = null
         openEpisode(index, 0, 0L)
+    }
+
+    /**
+     * 起播失败/长时间缓冲的自动降级：
+     *   第 1 次 → 同一线路重试（网络抖动、源站偶发 502 大多一次就好）
+     *   第 2 次 → 换下一条线路（同一部片的其它线路，通常换个 CDN）
+     *   第 3 次 → 换下一个源（别的站点）
+     * 每次都会把「为什么救、救到哪」写进轨迹，用户不会莫名其妙换了个线路。
+     * 关掉开关就完全不插手，行为和以前一样。
+     */
+    private fun recover(reason: String) {
+        if (!autoFallback.value || rescuing) return
+        val session = sessionState.value ?: return
+        rescuing = true
+        val keep = posMs.longValue.coerceAtLeast(0L)
+        lifecycleScope.launch {
+            kotlinx.coroutines.delay(1200)
+            // 先解锁：下一次尝试再失败要继续往下救，不能因为「正在救」把后续错误吞掉
+            rescuing = false
+            rescueCount += 1
+            when (rescueCount) {
+                1 -> {
+                    rescueNote.value = "起播失败（$reason），重试当前线路"
+                    openEpisode(lineIndexState.intValue, episodeIndexState.intValue, keep)
+                }
+                2 -> {
+                    val next = lineIndexState.intValue + 1
+                    if (next < session.lines.size) {
+                        rescueNote.value = "当前线路仍失败，换到线路 ${next + 1}"
+                        openEpisode(next, 0, keep)
+                    } else {
+                        rescueNextSource(session, keep, reason)
+                    }
+                }
+                3 -> rescueNextSource(session, keep, reason)
+                else -> {
+                    rescuing = true
+                    errorText.value = "已自动试过重试、换线路、换源，仍然播不了：${reason.take(80)}"
+                    rescueNote.value = ""
+                }
+            }
+        }
+    }
+
+    private fun rescueNextSource(session: PlayerSession, keep: Long, reason: String) {
+        val list = session.sources
+        if (list.isEmpty()) {
+            rescuing = false
+            errorText.value = "这条线路播不了，也没有其它源可换：${reason.take(80)}"
+            return
+        }
+        val current = list.indexOfFirst { it.site.key == session.site.key }
+        val next = list.getOrNull(if (current >= 0) (current + 1) % list.size else 0)
+        if (next == null || next.site.key == session.site.key) {
+            rescuing = false
+            errorText.value = "其它源都试过了，仍然播不了：${reason.take(80)}"
+            return
+        }
+        rescueNote.value = "换到其它源「${next.site.name}」"
+        switchSource(next)
     }
 
     /**
@@ -511,6 +592,11 @@ class PlayerActivity : ComponentActivity() {
                     videoSize.value = if (video != null && video.width > 0 && video.height > 0) {
                         "${video.width}×${video.height}"
                     } else ""
+                    // 一直转圈也是一种失败：转满 20 秒就按冲突处理，别让用户干等
+                    if (bufferingSince > 0L && System.currentTimeMillis() - bufferingSince > 20_000L) {
+                        bufferingSince = 0L
+                        recover("缓冲超过 20 秒")
+                    }
                 }
                 kotlinx.coroutines.delay(500)
             }
@@ -899,6 +985,11 @@ class PlayerActivity : ComponentActivity() {
 
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = {
+                        val next = !autoFallback.value
+                        autoFallback.value = next
+                        Store.saveAutoFallback(this@PlayerActivity, next)
+                    }) { Text("自动换线路：${if (autoFallback.value) "开" else "关"}", color = Color.White, fontSize = 13.sp) }
                     OutlinedButton(onClick = {
                         looping.value = !looping.value
                         player?.repeatMode =

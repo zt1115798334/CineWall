@@ -22,6 +22,7 @@ object Store {
     private const val KEY_ALIST_TOKEN = "alist_token"
     private const val KEY_EPG = "epg_url"
     private const val KEY_LIVE_FAV = "live_fav"
+    private const val KEY_AUTO_FALLBACK = "auto_fallback"
 
     private fun sp(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -93,6 +94,13 @@ object Store {
 
     fun saveLiveUrl(context: Context, value: String) {
         sp(context).edit().putString(KEY_LIVE, value.trim()).apply()
+    }
+
+    /** 起播失败自动降级（重试 → 换线路 → 换源）：默认开，老源不稳时它是唯一的兜底。 */
+    fun autoFallback(context: Context): Boolean = sp(context).getBoolean(KEY_AUTO_FALLBACK, true)
+
+    fun saveAutoFallback(context: Context, value: Boolean) {
+        sp(context).edit().putBoolean(KEY_AUTO_FALLBACK, value).apply()
     }
 
     /** 节目表（XMLTV / epg.xml）：很多直播源都配套一个，填了就能显示「正在播」。 */

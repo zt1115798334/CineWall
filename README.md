@@ -46,6 +46,8 @@
 | 分类筛选 | 读配置里的 `filters`，分类页出「地区/年份/类型」胶囊；HTTP CMS 发 `f=<json>`，spider 站转成 `categoryContent` 的 `extend` |
 | 直播 | `LiveSource` 解 m3u 与 TVBox `#genre#` txt，分组胶囊 + 频道列表 + 点击播放（EPG 未做） |
 | 网盘浏览 | AList（`/api/fs/list` + `/api/fs/get`）与 WebDAV（`PROPFIND` + Basic Auth）只读浏览，视频文件直接丢给播放页（带请求头） |
+| 直播 + 节目单 | `LiveSource` 解 m3u / `#genre#` txt；`EpgGuide` 解 XMLTV，频道名归一模糊匹配，行内显「正在播 + 时段」，节目单弹层带当前节目高亮；频道可 ★ 收藏 |
+| 起播容错 | 起播失败或缓冲超 20 秒 → 同线路重试 → 换下一条线路 → 换下一个源（最多 3 次，过程写进轨迹，「更多」里可关） |
 
 ## 分辨率与显示
 
