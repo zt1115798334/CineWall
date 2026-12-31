@@ -24,6 +24,7 @@ class CineWallApp : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        CrashGuard.install(this)
         SpiderRuntime.attach(this)
     }
 

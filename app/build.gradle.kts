@@ -17,12 +17,14 @@ android {
         // `UnsatisfiedLinkError: dlopen failed: library ".../cache/.wexlibxxx" not found`
         // （文件其实就在那儿，报 not found 是 linker 拒绝的说法）。降到 28 才允许从 data 目录加载。
         targetSdk = 28
-        versionCode = 26
-        versionName = "0.11.2"
+        versionCode = 27
+        versionName = "0.12.0"
     }
 
     buildFeatures {
         compose = true
+        // 崩溃页/备份要报版本号，AGP 8 默认不生成 BuildConfig
+        buildConfig = true
     }
 
     composeOptions {

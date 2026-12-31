@@ -12,6 +12,7 @@ object Store {
     private const val KEY_QUARK = "quark_cookie"
     private const val KEY_BAIDU = "baidu_bduss"
     private const val KEY_ALIST = "alist_url"
+    private const val KEY_HIST_LIMIT = "history_limit"
 
     private fun sp(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -62,5 +63,12 @@ object Store {
 
     fun saveAlistUrl(context: Context, value: String) {
         sp(context).edit().putString(KEY_ALIST, value.trim()).apply()
+    }
+
+    /** 观看历史保留多少条：老电视存太多会拖慢进入「收藏 · 历史」页，所以做成可调。 */
+    fun historyLimit(context: Context): Int = sp(context).getInt(KEY_HIST_LIMIT, 100).coerceIn(10, 1000)
+
+    fun saveHistoryLimit(context: Context, value: Int) {
+        sp(context).edit().putInt(KEY_HIST_LIMIT, value.coerceIn(10, 1000)).apply()
     }
 }

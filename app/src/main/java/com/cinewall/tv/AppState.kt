@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.cinewall.tv.data.Aggregator
+import com.cinewall.tv.data.Backup
 import com.cinewall.tv.data.CmsClient
 import com.cinewall.tv.data.ConfigCandidate
 import com.cinewall.tv.data.ConfigLoader
@@ -920,4 +921,57 @@ class AppState(private val context: Context) {
         favorites = favorites - entry
         Library.saveFavorites(context, favorites)
     }
+
+    // ------------------------------------------------------------------ 备份 / 恢复 / 数据维护
+
+    /** 设置页「备份与恢复」那一行显示的结论（成功路径、文件位置、条数）。 */
+    var dataNote by mutableStateOf("")
+
+    fun exportBackup() {
+        runCatching { Backup.export(context, BuildConfig.VERSION_NAME) }
+            .onSuccess { (json, file) ->
+                dataNote = buildString {
+                    append("已导出 ${json.length} 字节，JSON 已复制到剪贴板")
+                    if (file != null) append("；文件：${file.absolutePath}")
+                }
+            }
+            .onFailure { dataNote = "导出失败：${it.message}" }
+    }
+
+    /** 从剪贴板恢复：电视上没法选文件，剪贴板是最省事的通道（手机传过来即可）。 */
+    fun importBackupFromClipboard() {
+        val text = Backup.clipboardText(context)
+        val result = runCatching { Backup.import(context, text) }.getOrElse { "恢复失败：${it.message}" }
+        dataNote = result
+        // 恢复完立刻把内存态对齐，否则界面还是旧配置
+        configUrl = Store.configUrl(context)
+        serverUrl = Store.serverUrl(context)
+        forceCompact = Store.forceCompact(context)
+        parses = decodeParses(Store.parsesJson(context))
+        quarkCookie = Store.quarkCookie(context)
+        baiduBduss = Store.baiduBduss(context)
+        alistUrl = Store.alistUrl(context)
+        favorites = Library.favorites(context)
+        history = Library.history(context)
+    }
+
+    fun applyHistoryLimit(limit: Int) {
+        Store.saveHistoryLimit(context, limit)
+        val trimmed = Library.history(context).take(limit)
+        Library.saveHistory(context, trimmed)
+        history = trimmed
+        dataNote = "观看历史最多保留 $limit 条（已按新上限裁剪）"
+    }
+
+    fun clearViewingHistory() {
+        history = Library.clearHistory(context)
+        dataNote = "观看历史已清空"
+    }
+
+    fun clearCrashLog() {
+        CrashGuard.clear(context)
+        dataNote = "崩溃日志已清除"
+    }
+
+    fun hasCrashLog(): Boolean = CrashGuard.read(context).isNotBlank()
 }

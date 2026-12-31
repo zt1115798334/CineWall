@@ -76,7 +76,6 @@ object Library {
     private const val FILE = "cinewall_library"
     private const val KEY_FAVORITES = "favorites"
     private const val KEY_HISTORY = "history"
-    private const val HISTORY_LIMIT = 100
 
     private val gson = Gson()
     private val favoriteType = object : TypeToken<List<FavoriteEntry>>() {}.type
@@ -104,7 +103,7 @@ object Library {
     fun upsertHistory(context: Context, entry: HistoryEntry): List<HistoryEntry> {
         val merged = (listOf(entry) + history(context).filterNot {
             it.site.key == entry.site.key && it.vodId == entry.vodId
-        }).take(HISTORY_LIMIT)
+        }).take(Store.historyLimit(context))
         saveHistory(context, merged)
         return merged
     }

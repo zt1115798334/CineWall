@@ -322,6 +322,8 @@ fun ConfigScreen(state: AppState) {
             }
         }
 
+        DataPanel(state)
+
         DisplayPanel(state)
 
         if (state.sites.isNotEmpty()) {
@@ -342,6 +344,66 @@ fun ConfigScreen(state: AppState) {
 }
 
 /** 调试面板：电视上看不到 adb 的时候，把这一屏发过来就能定位密度/分辨率问题。 */
+/** 备份与恢复 + 数据维护：换机器、重装、清缓存都在这一块，别再让用户去翻文件系统。 */
+@Composable
+private fun DataPanel(state: AppState) {
+    Spacer(Modifier.height(18.dp))
+    Text("备份与恢复", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    Spacer(Modifier.height(6.dp))
+    Text(
+        "导出的 JSON 含接口地址、解析接口、网盘凭证、收藏与历史；JSON 会同时复制到剪贴板，" +
+            "重装或换台机器粘回来就能恢复。",
+        color = TextDim, fontSize = 12.sp
+    )
+    Spacer(Modifier.height(10.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Button(
+            onClick = { state.exportBackup() },
+            colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+        ) { Text("导出备份", fontSize = 13.sp) }
+        Button(
+            onClick = { state.importBackupFromClipboard() },
+            colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+        ) { Text("从剪贴板恢复", fontSize = 13.sp) }
+        Button(
+            onClick = { state.clearViewingHistory() },
+            colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+        ) { Text("清空观看历史", fontSize = 13.sp) }
+    }
+
+    Spacer(Modifier.height(10.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("观看历史保留", color = TextDim, fontSize = 13.sp)
+        Spacer(Modifier.width(6.dp))
+        listOf(30, 50, 100, 200).forEach { n ->
+            TextButton(onClick = { state.applyHistoryLimit(n) }) {
+                Text("$n 条", color = Gold, fontSize = 13.sp)
+            }
+        }
+    }
+
+    if (state.dataNote.isNotBlank()) {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = state.dataNote,
+            color = if (state.dataNote.contains("失败") || state.dataNote.contains("没有")) Color(0xFFE09A72)
+            else Color(0xFF9FB08A),
+            fontSize = 12.sp
+        )
+    }
+
+    if (state.hasCrashLog()) {
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("上次运行发生过崩溃，日志已保存（崩溃页里可复制）", color = Color(0xFFE09A72), fontSize = 12.sp)
+            Spacer(Modifier.width(8.dp))
+            TextButton(onClick = { state.clearCrashLog() }) {
+                Text("清除日志", color = Gold, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
 @Composable
 private fun DisplayPanel(state: AppState) {
     val m = Ui.metrics
