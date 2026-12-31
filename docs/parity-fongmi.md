@@ -273,3 +273,24 @@ val direct = raw.replaceFirst("/p/", "/d/")
 `DriveEntry` 增加 `mtime`，`parseTime()` 兼容 `2024-03-22T13:12:16+08:00` /
 `2024-03-22 13:12:16` / 纯时间戳三种写法；网盘页右上角循环按钮
 「按名称 → 按时间 → 按大小」，目录永远排在最前（和影视仓网盘页一致）。
+
+## 九、0.29.4：选源页 / 详情页沉浸式背景重做（左糊右清渐变）
+
+**用户投诉**：点片后的「选源页」和「详情页」沉浸式海报显示有问题——① 两页之间海报尺寸忽大忽小；② 整屏一刀切模糊，人脸都糊没，「不要全都模糊，要有一个渐变，右边清楚、左边模糊」。
+
+**根因**
+
+1. 尺寸跳变：详情页海报宽 `Ui.detailPoster`（compact 108dp / 非 compact 196dp），而选源页 `SourcesScreen` 是硬编码 `width(if (Ui.compact) 92.dp else 118.dp)`，两页来回切就"胀一下缩一下"。→ 选源页统一改用 `Ui.detailPoster`，保留 `aspectRatio(2f/3f)`。
+2. 整屏糊：原实现 `AsyncImage(...).blur(20.dp)` 一刀切 + 黑色整面遮罩。Compose 的 `Modifier.blur` 只有一个半径，做不出"左 24dp、右 0dp"。→ 新建 `ui/Backdrop.kt` 的 `CinematicBackdrop`。
+
+**实现（Backdrop.kt）**
+
+- **hero 模式（有横版剧照）**：叠两层同源图。底层整屏模糊（给左侧标题/简介垫背）；上层同图不模糊，用 `Brush.horizontalGradient` + `BlendMode.DstIn` 从左往右"擦"出来，`clearFrom` 前完全透明、`clearTo` 后完全清晰。两层同 `zoom`/`stretchY`/`translationY`，接缝像素对齐。上层先垫一次 `graphicsLayer { alpha = 0.999f }` 逼出离屏层，否则 DstIn 会把底层一起擦掉。
+- **poster 模式（只有 2:3 竖版海报）**：采集源大多不给横版剧照，竖版海报铺满 16:9 会把海报标题裁成一堵糊墙。改为：整屏是重模糊海报当氛围底（`alpha 0.72`、`blurRadius + 10dp`），右侧 `align(CenterEnd).fillMaxHeight().aspectRatio(2f/3f)` 立起一张**清晰竖版海报**，左缘用 `0→0.16 透明、0.46 黑` 的横向渐变渐隐进氛围底。海报不跟 Ken Burns 缩放（`zoom` 只保留 25%），否则一放大人脸/标题就被裁。
+- 两页横向遮罩末端改成彻底透明（`1.00f to Color.Transparent`），避免右半边再压一层黑：详情页 `0.00 0xCC / 0.40 0x59 / 0.72 0x12 / 1.00 透明`；选源页 `0.00 0xC2 / 0.42 0x55 / 0.74 0x12 / 1.00 透明`。
+
+**真机验收（小米平板 5 Pro，2560×1564）**
+
+- 首页 → 点「米诺陶」（有横版剧照）：左侧标题/源列表压得住，右侧 Cannes 剧照连同片名美术字完全清晰，中间过渡看不到拼接缝。
+- 首页 → 点「心诉」（只有竖版海报）：右侧按 2:3 立起清晰海报，左侧重模糊氛围底 + 标题/主演/导演/简介/9 个源列表，渐变过渡自然，不再"糊墙"。
+- 两页海报宽度一致（`Ui.detailPoster`），来回切换不再胀缩。

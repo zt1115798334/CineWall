@@ -151,22 +151,18 @@ fun DetailScreen(state: AppState) {
         // 有横版剧照就铺剧照；没有（内置源大多只有竖版海报）就**把海报铺满整屏再重模糊**。
         // 早期做法是"海报留右侧、左边压暗放信息"——结果是右半屏空着、像资料页。
         // 现在整屏都是一张图，靠遮罩把文字区压下去，才接近 Netflix 那种"画面托着文字"的观感。
-        AsyncImage(
+        // 左糊右清楚：文字压在左边糊掉的那半边，右边留给画面本身（见 ui/Backdrop.kt）。
+        // 视差：内容往下翻时背景缓慢上移，露出画面别的部分；放大到 1.35 倍留出上下余量。
+        CinematicBackdrop(
             model = vod.backdrop.ifBlank { vod.pic },
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    // 视差：内容往下翻时背景缓慢上移，露出画面别的部分。
-                    // 只放一张图的同一段 + 底部黑色渐变，滚到中段就"背景变纯黑"了。
-                    // 放大到 1.35 倍留出上下余量，滚到底时仍有图可看。
-                    scaleX = zoom
-                    scaleY = zoom * 1.35f
-                    translationY = -scroll.value * 0.28f
-                }
-                .blur(if (hasBackdrop) 20.dp else 14.dp)
-                .alpha((if (hasBackdrop) 0.72f else 0.92f) * bgAlpha)
+            posterMode = !hasBackdrop,
+            zoom = zoom,
+            stretchY = 1.35f,
+            translationY = -scroll.value * 0.28f,
+            blurRadius = if (hasBackdrop) 20.dp else 14.dp,
+            alpha = (if (hasBackdrop) 0.78f else 0.94f) * bgAlpha,
+            clearFrom = 0.30f,
+            clearTo = 0.80f
         )
 
         // ------------------------------------------------------------ 遮罩两层
@@ -188,7 +184,13 @@ fun DetailScreen(state: AppState) {
         Box(
             Modifier.fillMaxSize().background(
                 Brush.horizontalGradient(
-                    listOf(Color(0xCC000000), Color(0x66000000), Color(0x1A000000))
+                    colorStops = arrayOf(
+                        0.00f to Color(0xCC000000),
+                        0.40f to Color(0x59000000),
+                        0.72f to Color(0x12000000),
+                        // 右端彻底放开：这一半是「看的」，不该再压一层黑
+                        1.00f to Color.Transparent
+                    )
                 )
             )
         )

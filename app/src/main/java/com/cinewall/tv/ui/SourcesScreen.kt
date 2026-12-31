@@ -99,15 +99,14 @@ fun SourcesScreen(state: AppState) {
         // ------------------------------------------------------------------ 背景
         // 来源页的背景要「看得见电影」，又不能盖住文字：30% 亮度 + 轻模糊刚好，
         // 比详情页再淡一点（这页信息量更大、停留时间更长）。
-        AsyncImage(
+        CinematicBackdrop(
             model = vod.backdrop.ifBlank { vod.pic },
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer { scaleX = zoom; scaleY = zoom }
-                .blur(if (vod.backdrop.isNotBlank()) 16.dp else 10.dp)
-                .alpha(0.82f * entered)
+            posterMode = vod.backdrop.isBlank(),
+            zoom = zoom,
+            blurRadius = if (vod.backdrop.isNotBlank()) 18.dp else 12.dp,
+            alpha = 0.9f * entered,
+            clearFrom = 0.34f,
+            clearTo = 0.84f
         )
         Box(
             Modifier.fillMaxSize().background(
@@ -123,7 +122,12 @@ fun SourcesScreen(state: AppState) {
         Box(
             Modifier.fillMaxSize().background(
                 Brush.horizontalGradient(
-                    listOf(Color(0xCC000000), Color(0x77000000), Color(0x14000000))
+                    colorStops = arrayOf(
+                        0.00f to Color(0xC2000000),
+                        0.42f to Color(0x55000000),
+                        0.74f to Color(0x12000000),
+                        1.00f to Color.Transparent
+                    )
                 )
             )
         )
@@ -154,7 +158,8 @@ fun SourcesScreen(state: AppState) {
             Row(Modifier.fillMaxWidth()) {
                 Box(
                     Modifier
-                        .width(if (Ui.compact) 92.dp else 118.dp)
+                        // 和详情页同一个尺寸（Ui.detailPoster）：两页来回切换时海报不能忽大忽小
+                        .width(Ui.detailPoster)
                         .aspectRatio(2f / 3f)
                         .clip(RoundedCornerShape(8.dp))
                         .background(Color(0xFF14141A))
