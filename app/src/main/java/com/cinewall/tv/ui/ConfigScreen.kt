@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
 import com.cinewall.tv.data.BuiltinSources
 import com.cinewall.tv.data.Decode
+import com.cinewall.tv.data.DriveClient
 import com.cinewall.tv.data.Store
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -860,6 +861,8 @@ fun ConfigScreen(state: AppState) {
 
         DataPanel(state)
 
+        DrivePanel()
+
         PlayExtrasPanel()
 
         DisplayPanel(state)
@@ -1031,6 +1034,97 @@ private fun DataPanel(state: AppState) {
  * 弹幕源用弹弹Play 公开接口（影视仓同款），这里只暴露「开关 + 字号 + 速度 + 行数 + 接口地址」；
  * 字幕翻译是外挂字幕的补充手段，目标语言给四档，翻译走公共端点，不需要账号。
  */
+/**
+ * 网盘（AList / WebDAV）。
+ *
+ * 影视仓的「网盘」页本身不接各家网盘，而是外面挂一份 AList，把夸克/百度/阿里/115 都挂到 AList 上，
+ * App 只当客户端。这里就是那一份「外面挂的 AList」：两处都留空时「网盘」页只是一句提示，
+ * 填了就能直接浏览和播放，不影响影视墙。
+ */
+@Composable
+private fun DrivePanel() {
+    val ctx = LocalContext.current
+    var alist by remember { mutableStateOf(Store.alistUrl(ctx)) }
+    var alUser by remember { mutableStateOf("admin") }
+    var alPass by remember { mutableStateOf("") }
+    var token by remember { mutableStateOf(Store.alistToken(ctx)) }
+    var dav by remember { mutableStateOf(Store.webdavUrl(ctx)) }
+    var davUser by remember { mutableStateOf(Store.webdavUser(ctx)) }
+    var davPass by remember { mutableStateOf(Store.webdavPass(ctx)) }
+    var note by remember { mutableStateOf("") }
+    var req by remember { mutableStateOf(0) }
+    LaunchedEffect(req) {
+        if (req <= 0) return@LaunchedEffect
+        note = "登录中…"
+        val t = DriveClient().alistLogin(alist, alUser, alPass)
+        if (t.isBlank()) {
+            note = "登录失败：核对地址、账号、密码（公开目录不必登录）"
+        } else {
+            token = t
+            Store.saveAlistToken(ctx, t)
+            note = "已登录：token 已保存，「网盘」页可以直接列目录"
+        }
+    }
+
+    Spacer(Modifier.height(18.dp))
+    Text("网盘（AList / WebDAV）", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    Spacer(Modifier.height(4.dp))
+    Text(
+        "夸克/百度/阿里/115 不用逐个接：在外面挂一份 AList 把它们挂上去，这里填 AList 地址就行" +
+            "（影视仓也是这套路子）。AList 的公开目录不登录也能浏览；私有目录填账号密码登录一次即可。",
+        color = TextDim, fontSize = 11.sp
+    )
+    Spacer(Modifier.height(8.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = alist, onValueChange = { alist = it }, singleLine = true,
+            label = { Text("AList 地址，如 http://192.168.3.26:5245", fontSize = 11.sp) },
+            modifier = Modifier.width(420.dp)
+        )
+        OutlinedTextField(
+            value = alUser, onValueChange = { alUser = it }, singleLine = true,
+            label = { Text("账号", fontSize = 11.sp) }, modifier = Modifier.width(150.dp)
+        )
+        OutlinedTextField(
+            value = alPass, onValueChange = { alPass = it }, singleLine = true,
+            label = { Text("密码", fontSize = 11.sp) }, modifier = Modifier.width(180.dp)
+        )
+        Button(
+            onClick = { Store.saveAlistUrl(ctx, alist); req = req + 1 },
+            colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+        ) { Text("保存并登录", fontSize = 13.sp) }
+        if (token.isNotBlank()) {
+            TextButton(onClick = { Store.saveAlistToken(ctx, ""); token = ""; note = "已清除 token" }) {
+                Text("退出", color = TextDim, fontSize = 12.sp)
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = dav, onValueChange = { dav = it }, singleLine = true,
+            label = { Text("WebDAV 地址（含 http:// 与端口）", fontSize = 11.sp) },
+            modifier = Modifier.width(420.dp)
+        )
+        OutlinedTextField(
+            value = davUser, onValueChange = { davUser = it }, singleLine = true,
+            label = { Text("账号", fontSize = 11.sp) }, modifier = Modifier.width(150.dp)
+        )
+        OutlinedTextField(
+            value = davPass, onValueChange = { davPass = it }, singleLine = true,
+            label = { Text("密码", fontSize = 11.sp) }, modifier = Modifier.width(180.dp)
+        )
+        Button(
+            onClick = { Store.saveWebdav(ctx, dav, davUser, davPass); note = "WebDAV 已保存" },
+            colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+        ) { Text("保存", fontSize = 13.sp) }
+    }
+    if (note.isNotBlank()) {
+        Spacer(Modifier.height(6.dp))
+        Text(note, color = Color(0xFF9FB08A), fontSize = 11.sp)
+    }
+}
+
 @Composable
 private fun PlayExtrasPanel() {
     val ctx = LocalContext.current
