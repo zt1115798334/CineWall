@@ -1,6 +1,8 @@
 package com.cinewall.tv.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -24,6 +26,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
@@ -71,7 +75,8 @@ fun WallScreen(state: AppState) {
         }
 
         if (state.rows.isEmpty() && state.history.isEmpty()) {
-            EmptyWall(state)
+            // 正在拉墙时先铺骨架，别让用户对着一句「影视墙还是空的」以为接口坏了
+            if (state.loading) WallSkeleton() else EmptyWall(state)
         } else {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val columns = wallColumns(maxWidth)
@@ -208,8 +213,14 @@ private fun EmptyWall(state: AppState) {
         Spacer(Modifier.height(10.dp))
         Text("去「设置」里挑一个源就能出墙：饭太硬的 TVBox 接口，或你自建的 MediaFusion 增强服务。", color = TextDim, fontSize = 14.sp)
         Spacer(Modifier.height(18.dp))
-        TextButton(onClick = { state.navigate(Screen.Config) }, modifier = Modifier.focusRequester(enter)) {
-            Text("打开设置", color = Gold, fontSize = 15.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { state.navigate(Screen.Config) }, modifier = Modifier.focusRequester(enter)) {
+                Text("打开设置", color = Gold, fontSize = 15.sp)
+            }
+            Spacer(Modifier.width(10.dp))
+            TextButton(onClick = { state.boot() }) {
+                Text("重新加载", color = Gold, fontSize = 15.sp)
+            }
         }
     }
 }
@@ -259,5 +270,41 @@ private fun HistoryGridRow(entries: List<HistoryEntry>, columns: Int, onOpen: (H
             ) { onOpen(entry) }
         }
         repeat((columns - entries.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
+    }
+}
+
+/** 骨架屏：列数与真实墙面一致，加载完墙时不会出现「位置一抖」的错觉。 */
+@Composable
+private fun WallSkeleton() {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val columns = wallColumns(maxWidth)
+        Column(Modifier.fillMaxWidth().padding(horizontal = Ui.pagePad, vertical = Ui.pagePadY)) {
+            Box(
+                Modifier
+                    .width(200.dp)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(CardBg)
+            )
+            Spacer(Modifier.height(14.dp))
+            repeat(2) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(CardGap)
+                ) {
+                    repeat(columns) {
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .aspectRatio(2f / 3f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(CardBg)
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+            Text("正在拉取影视墙…", color = TextDim, fontSize = 12.sp)
+        }
     }
 }

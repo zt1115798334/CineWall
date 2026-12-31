@@ -12,17 +12,17 @@
 |---|---|---|---|
 | HomeActivity | 首页：多 tab（影视/直播/网盘/我的）+ 分类 + 网格 | ✓ | CineWall 首页是**聚合影视墙**（一部片一张卡、角标 N 源），主线同影视仓，视觉保留自身特色 |
 | DetailActivity | 影片详情：背景图 + 海报 + 元信息 + 线路 + 选集 | ✓ | 满屏 backdrop + 左海报 + 右主演/简介 + 线路 chip + 剧集 chip |
-| PlayActivity | 播放页 + 控制层 | ◐ | 0.10.0 重做，见第三节 |
+| PlayActivity | 播放页 + 控制层 | ✓ | 0.10.0 重做；0.12.1 补分辨率/带宽 HUD、单集循环 |
 | SearchActivity | 搜索：热词 + 历史 + 跨源结果 | ✓ | 跨源并发搜索、跨站去重；热搜榜尚未做（见 o） |
-| FastSearchActivity | 边输边搜的快捷搜索 | ○ | 后续：把搜索页输入框接 400ms 防抖即可 |
+| FastSearchActivity | 边输边搜的快捷搜索 | ✓ | 0.12.1：输入停手 700ms 且 ≥2 字自动搜，不再每敲一字打一轮全站 |
 | HistoryActivity | 观看历史 | ✓ | 与收藏合并在「收藏 · 历史」页 |
 | CollectActivity | 收藏 | ✓ | 同上 |
 | SettingActivity | 设置 | ◐ | 已有资源接口 / 增强服务 / 显示调试；0.10.0 增解析接口与网盘凭证 |
 | DriveActivity | 网盘（AList/WebDAV 挂载浏览） | ○ | 影视仓走的是 alist/webdav 挂载，不是自己实现网盘协议；CineWall 先做「分享链接直解」，浏览页后续 |
 | LivePlayActivity | 直播 + EPG | ○ | 需要直播源配置与 EPG 解析，排期在后 |
 | PushActivity / PushDetailActivity | 手机推片到电视（扫码/局域网） | – | 平板/手机端自身就是播放端，推片场景不成立 |
-| BackUpActivity | 配置备份/恢复 | ○ | 后续：把 configUrl + 解析接口 + 收藏历史导出成一个 JSON |
-| CrashActivity | 崩溃捕获页 | ○ | 后续接一个 UncaughtExceptionHandler |
+| BackUpActivity | 配置备份/恢复 | ✓ | 0.12.0：导出 JSON（接口/parses/网盘凭证/收藏/历史）落盘并进剪贴板，剪贴板可恢复 |
+| CrashActivity | 崩溃捕获页 | ✓ | 0.12.0：全局 UncaughtExceptionHandler → filesDir/last-crash.txt → 崩溃页可一键复制 |
 | SplashActivity | 启动页 | – | 冷启动靠墙面缓存已能 9 秒出墙，不插广告式启动页 |
 
 ## 二、设置项（activity_setting / setting_item）
@@ -37,7 +37,7 @@
 | 渲染方式（SurfaceView / TextureView） | ○ | 后续：PlayerView 的 surface_type |
 | 搜索线程数 | ✓ | 固定并发（SearchLoader），无需暴露 |
 | EXO 缓冲时长 | ○ | 后续 |
-| 历史记录条数 | ◐ | 固定保留最近 30 条，未做成可调 |
+| 历史记录条数 | ✓ | 0.12.0 可调 30/50/100/200，裁剪立即生效 |
 | 首页数据源列数 | ✓ | 设置里「强制紧凑布局」+ 响应式列数 |
 | 弹幕开关 | – | 无弹幕数据源 |
 | 操作偏好（平板/电视） | ✓ | 响应式布局按可用 dp 自动切档，可强制紧凑 |
@@ -50,8 +50,8 @@
 | 影视仓控件 id | 含义 | CineWall |
 |---|---|---|
 | `tv_info_name1` | 顶部片名/集名 | ✓ 顶部左侧两行（片名 + 源·线路·倍速） |
-| `tv_videosize` | 分辨率 | ○ 可加（ExoPlayer `Format.width/height`） |
-| `tv_net_speed` / `tv_play_load_net_speed` | 网速 | ○ |
+| `tv_videosize` | 分辨率 | ✓ 顶部 HUD 显示 `1920×1080` |
+| `tv_net_speed` / `tv_play_load_net_speed` | 网速 | ✓ 带宽估计 Mbps/kbps |
 | `tv_speed_play` | 当前倍速 | ✓ |
 | `tv_sys_time` | 系统时间 | ✓ |
 | `seekBar` + `curr_time` + `total_time` | 进度 | ✓ Slider + 双时间 |
@@ -64,7 +64,7 @@
 | `danmu` | 弹幕 | – 无弹幕源 |
 | `zimu_select` / `dialog_search_subtitle` | 字幕 / 在线搜字幕 | ○ |
 | `audio_track_select` | 音轨 | ○ |
-| `circulate` | 循环播放 | ○ |
+| `circulate` | 循环播放 | ✓ 「更多」里单集循环开关 |
 | `play_retry` / `play_refresh` | 重试 / 刷新 | ✓ 失败弹层「重试」+ 「更多」里重试当前集 |
 | `mp3Bg` | 音频播放背景 | – 纯视频场景 |
 | `parse_root` | 解析中/失败浮层 | ✓ 解析链结论（trail）直接画在失败卡片里 |
@@ -85,3 +85,19 @@
 3. 字幕（外挂/在线搜）、音轨、分辨率与网速显示；
 4. 备份/恢复、崩溃页；
 5. FastSearch（边输边搜）、热搜榜。
+
+## 六、0.12.x 排查结论（距离「可上线」还差什么）
+
+已经补掉的（0.12.0 / 0.12.1）：崩溃兜底页、配置备份恢复、历史条数可调、分辨率与带宽 HUD、单集循环、FastSearch 防抖、首页骨架屏与「重新加载」。
+
+还差的部分，按上线优先级排：
+
+| 项目 | 为什么必须做 | 现状与建议 |
+|---|---|---|
+| **release 签名 + 混淆策略** | 现在只有 debug 包，`applicationId` 带 `.debug`，不能上分发 | 加 `signingConfigs` 从 `local.properties` 读 keystore；R8 只开 `shrinkResources`，spider 反射类必须加 keep 规则 |
+| **字幕 / 音轨** | 网盘 4K 线路常带内嵌多音轨与外挂字幕，电视上选不了就会被用户判为「残缺」 | media3 的 `SubtitleView` + `TrackSelectionDialog`；先做内嵌轨道切换，外挂 srt 排在后面 |
+| **解码方式（硬/软）与渲染方式** | 老盒子硬解 H.265 会黑屏，这是 TVBox 用户最常见的投诉 | `DefaultRenderersFactory.setEnableDecoderFallback(true)` + 设置项；软解需要另带 ffmpeg 扩展，包体会涨 30MB |
+| **直播 + EPG** | 影视仓用户一半时间在看直播 | 需要 `m3u/txt` 直播源解析 + EPG XMLTV，工作量大，建议单独立项 |
+| **Drive（AList/WebDAV）** | 影视仓的「网盘」页就是挂 alist | 现在只做了分享链接直解；AList 有 HTTP API，接起来比自研网盘协议便宜 |
+| **分类筛选（`dialog_grid_filter`）** | 分类页只能按「类型」拉，不能筛地区/年份 | 依赖 CMS 的 `filters` 字段，`TvSite` 要带上 filters 才能传 `ext` 参数 |
+| **在线字幕搜索 / 弹幕** | — | 主动不做：无稳定数据源，做了也是半残 |

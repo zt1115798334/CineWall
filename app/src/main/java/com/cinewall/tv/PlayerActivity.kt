@@ -1,6 +1,8 @@
 package com.cinewall.tv
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -52,6 +54,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.upstream.BandwidthMeter
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -98,6 +102,12 @@ class PlayerActivity : ComponentActivity() {
     private val trailText = mutableStateOf("")
     private val showControls = mutableStateOf(true)
     private val speedState = mutableFloatStateOf(1f)
+    /** 顶部 HUD：当前视频分辨率（ExoPlayer 拿到的 Format），空串表示还没拿到。 */
+    private val videoSize = mutableStateOf("")
+    /** 带宽估计（bps）：ExoPlayer 的 BandwidthMeter 给的滑动估计值，用来判断卡是不是网的问题。 */
+    private val bandwidthBps = mutableLongStateOf(0L)
+    /** 单集循环：看片头/片尾细节时不想让它自动跳下一集。 */
+    private val looping = mutableStateOf(false)
     private val scaleState = mutableIntStateOf(0)
     private val posMs = mutableLongStateOf(0L)
     private val durMs = mutableLongStateOf(0L)
@@ -128,7 +138,14 @@ class PlayerActivity : ComponentActivity() {
         episodeIndexState.intValue = session?.episodeIndex ?: 0
         titleState.value = title.ifBlank { session?.vodName.orEmpty() }
 
-        val exo = ExoPlayer.Builder(this).build()
+        // 带宽估计：HUD 上直接显示，用户能自己区分「源慢」还是「网慢」，不必来问
+        val meter = DefaultBandwidthMeter.Builder(this).build()
+        meter.addEventListener(Handler(Looper.getMainLooper()), object : BandwidthMeter.EventListener {
+            override fun onBandwidthSample(elapsedMs: Int, bytes: Long, bitrateEstimate: Long) {
+                bandwidthBps.longValue = bitrateEstimate
+            }
+        })
+        val exo = ExoPlayer.Builder(this).setBandwidthMeter(meter).build()
         player = exo
         exo.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
@@ -311,6 +328,14 @@ class PlayerActivity : ComponentActivity() {
         openEpisode(index, 0, 0L)
     }
 
+    /** 带宽估计转成人话：<1M 显示 kbps，避免出现「0.6 Mbps」这种还要心算的写法。 */
+    private fun bandwidthText(): String {
+        val bps = bandwidthBps.longValue
+        if (bps <= 0) return ""
+        val mbps = bps / 1_000_000.0
+        return if (mbps >= 1.0) "%.1f Mbps".format(mbps) else "${bps / 1000} kbps"
+    }
+
     private fun startTicker() {
         ticker?.cancel()
         ticker = lifecycleScope.launch {
@@ -320,6 +345,10 @@ class PlayerActivity : ComponentActivity() {
                     posMs.longValue = exo.currentPosition.coerceAtLeast(0L)
                     val d = exo.duration
                     if (d > 0) durMs.longValue = d
+                    val video = runCatching { exo.videoFormat }.getOrNull()
+                    videoSize.value = if (video != null && video.width > 0 && video.height > 0) {
+                        "${video.width}×${video.height}"
+                    } else ""
                 }
                 kotlinx.coroutines.delay(500)
             }
@@ -488,7 +517,10 @@ class PlayerActivity : ComponentActivity() {
                     listOfNotNull(
                         session?.site?.name?.takeIf { it.isNotBlank() }?.let { "源：$it" },
                         line.takeIf { it.isNotBlank() }?.let { "线路：$it" },
-                        "倍速×${trimSpeed(speedState.floatValue)}"
+                        "倍速×${trimSpeed(speedState.floatValue)}",
+                        videoSize.value.takeIf { it.isNotBlank() },
+                        bandwidthText().takeIf { it.isNotBlank() },
+                        if (looping.value) "循环" else null
                     ).joinToString("　"),
                     color = Color(0xCCEAEAEA),
                     fontSize = 12.sp,
@@ -672,6 +704,11 @@ class PlayerActivity : ComponentActivity() {
                 )
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = {
+                        looping.value = !looping.value
+                        player?.repeatMode =
+                            if (looping.value) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                    }) { Text("循环播放：${if (looping.value) "开" else "关"}", color = Color.White, fontSize = 13.sp) }
                     OutlinedButton(onClick = {
                         sheet.value = null
                         openEpisode(lineIndexState.intValue, episodeIndexState.intValue, posMs.longValue)

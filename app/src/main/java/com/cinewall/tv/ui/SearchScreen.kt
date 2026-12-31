@@ -52,8 +52,20 @@ import kotlinx.coroutines.delay
 fun SearchScreen(state: AppState) {
     BackHandler { state.navigate(Screen.Wall) }
     var query by remember { mutableStateOf(state.searchQuery) }
+    // 用户是否真的动过输入框：进页面时的旧关键词不自动搜，免得一进来就打一轮 16 个站
+    var typed by remember { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
     val itemRequests = remember { mutableMapOf<String, FocusRequester>() }
+
+    // 边输边搜（影视仓的 FastSearch）：停手 700ms 且至少 2 个字才发请求，
+    // 否则每敲一个字母就会对十几个站各打一次接口，反而更慢。
+    LaunchedEffect(query) {
+        if (!typed) return@LaunchedEffect
+        val q = query.trim()
+        if (q.length < 2) return@LaunchedEffect
+        delay(700)
+        if (q == query.trim() && !state.searchLoading) state.runSearch()
+    }
 
     // 从详情返回时，焦点落回刚打开的那张结果卡
     LaunchedEffect(state.searchResults.size) {
@@ -101,6 +113,7 @@ fun SearchScreen(state: AppState) {
                 value = query,
                 onValueChange = {
                     query = it
+                    typed = true
                     state.updateSearchQuery(it)
                 },
                 singleLine = true,
