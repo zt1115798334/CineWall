@@ -279,17 +279,23 @@ fun DetailScreen(state: AppState) {
             // 背景那张是糊过的剧照/海报，**片子本身得有一张能看清的图**：
             // 左边竖版海报（清晰、带描边），右边主演 + 简介。这也正是影视仓详情页的读图顺序。
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (vod.pic.isNotBlank()) {
-                    AsyncImage(
-                        model = vod.pic,
-                        contentDescription = vod.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .width(Ui.detailPoster)
-                            .aspectRatio(2f / 3f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp))
-                    )
+                // 占位垫在底下：图挂了也能认出是哪部片，不会留下一块黑
+                Box(
+                    Modifier
+                        .width(Ui.detailPoster)
+                        .aspectRatio(2f / 3f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp))
+                ) {
+                    PosterFallback(vod.name)
+                    if (vod.pic.isNotBlank()) {
+                        AsyncImage(
+                            model = vod.pic,
+                            contentDescription = vod.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
                 Column(Modifier.weight(1f)) {
                     // 现在是哪个源在放，也得写在明面上（聚合后同一部片可能来自不同站）

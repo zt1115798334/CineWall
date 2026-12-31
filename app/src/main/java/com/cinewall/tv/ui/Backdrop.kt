@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -149,11 +150,13 @@ private fun BoxScope.PosterHero(
     AsyncImage(
         model = model,
         contentDescription = null,
-        contentScale = ContentScale.Crop,
+        // 用 Fit：采集源的海报不全是标准 2:3，Crop 会把边缘的人脸/片名裁掉
+        contentScale = ContentScale.Fit,
         modifier = Modifier
             .align(Alignment.CenterEnd)
             .fillMaxHeight()
             .aspectRatio(2f / 3f)
+            .padding(horizontal = 1.dp)
             .graphicsLayer {
                 scaleX = zoom
                 scaleY = zoom

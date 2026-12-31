@@ -165,6 +165,7 @@ fun SourcesScreen(state: AppState) {
                         .background(Color(0xFF14141A))
                         .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp))
                 ) {
+                    PosterFallback(vod.name)
                     if (vod.pic.isNotBlank()) {
                         AsyncImage(
                             model = vod.pic,
