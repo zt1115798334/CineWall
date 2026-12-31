@@ -43,6 +43,16 @@ object Store {
     private const val KEY_BUILTIN_PARSE = "builtin_parse"
     private const val KEY_CONFIG_HIST = "config_history"
     private const val KEY_DISABLED_SITES = "disabled_sites"
+    // 弹幕（对齐影视仓/FongMi 的「弹幕」开关与密度）
+    private const val KEY_DANMAKU_ON = "danmaku_on"
+    private const val KEY_DANMAKU_API = "danmaku_api"
+    private const val KEY_DANMAKU_ALPHA = "danmaku_alpha"
+    private const val KEY_DANMAKU_SCALE = "danmaku_scale"
+    private const val KEY_DANMAKU_SPEED = "danmaku_speed"
+    private const val KEY_DANMAKU_LANES = "danmaku_lanes"
+    private const val KEY_DANMAKU_FILE = "danmaku_file"
+    // 字幕翻译（外挂字幕一键中译）
+    private const val KEY_SUB_TRANS_LANG = "subtitle_translate_lang"
 
     private fun sp(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -319,7 +329,6 @@ object Store {
 
     /** 后台播放：退到桌面继续出声。 */
     fun backgroundPlay(context: Context): Boolean = sp(context).getBoolean(KEY_BG_PLAY, true)
-
     fun saveBackgroundPlay(context: Context, value: Boolean) {
         sp(context).edit().putBoolean(KEY_BG_PLAY, value).apply()
     }
@@ -423,6 +432,62 @@ object Store {
 
     fun saveSiteMs(context: Context, key: String, ms: Long) {
         sp(context).edit().putInt("site_ms_$key", ms.toInt()).apply()
+    }
+
+    // —— 弹幕与字幕翻译（对齐影视仓/FongMi 的播放设置） ——
+
+    /** 弹幕总开关（默认开）。 */
+    fun danmakuOn(context: Context): Boolean = sp(context).getBoolean(KEY_DANMAKU_ON, true)
+
+    fun saveDanmakuOn(context: Context, value: Boolean) {
+        sp(context).edit().putBoolean(KEY_DANMAKU_ON, value).apply()
+    }
+
+    /** 自定义弹幕接口（`{name}`/`{ep}` 占位）；留空 = 内置弹弹Play。 */
+    fun danmakuApi(context: Context): String = sp(context).getString(KEY_DANMAKU_API, "").orEmpty()
+
+    fun saveDanmakuApi(context: Context, value: String) {
+        sp(context).edit().putString(KEY_DANMAKU_API, value.trim()).apply()
+    }
+
+    fun danmakuAlpha(context: Context): Float = sp(context).getFloat(KEY_DANMAKU_ALPHA, 0.85f)
+
+    fun saveDanmakuAlpha(context: Context, value: Float) {
+        sp(context).edit().putFloat(KEY_DANMAKU_ALPHA, value.coerceIn(0.2f, 1f)).apply()
+    }
+
+    fun danmakuScale(context: Context): Float = sp(context).getFloat(KEY_DANMAKU_SCALE, 1f)
+
+    fun saveDanmakuScale(context: Context, value: Float) {
+        sp(context).edit().putFloat(KEY_DANMAKU_SCALE, value.coerceIn(0.7f, 2f)).apply()
+    }
+
+    /** 一条弹幕从右走到左要几秒：越小越快、越密。 */
+    fun danmakuSpeed(context: Context): Float = sp(context).getFloat(KEY_DANMAKU_SPEED, 9f)
+
+    fun saveDanmakuSpeed(context: Context, value: Float) {
+        sp(context).edit().putFloat(KEY_DANMAKU_SPEED, value.coerceIn(5f, 16f)).apply()
+    }
+
+    /** 外挂弹幕文件（B 站 XML / 弹弹Play JSON 地址）：留空就用上面的接口。 */
+    fun danmakuFile(context: Context): String = sp(context).getString(KEY_DANMAKU_FILE, "").orEmpty()
+
+    fun saveDanmakuFile(context: Context, value: String) {
+        sp(context).edit().putString(KEY_DANMAKU_FILE, value.trim()).apply()
+    }
+
+    fun danmakuLanes(context: Context): Int = sp(context).getInt(KEY_DANMAKU_LANES, 6)
+
+    fun saveDanmakuLanes(context: Context, value: Int) {
+        sp(context).edit().putInt(KEY_DANMAKU_LANES, value.coerceIn(2, 12)).apply()
+    }
+
+    /** 字幕翻译目标语言：zh-CN / zh-TW / en / ja。 */
+    fun subtitleTranslateLang(context: Context): String =
+        sp(context).getString(KEY_SUB_TRANS_LANG, "zh-CN").orEmpty().ifBlank { "zh-CN" }
+
+    fun saveSubtitleTranslateLang(context: Context, value: String) {
+        sp(context).edit().putString(KEY_SUB_TRANS_LANG, value.trim()).apply()
     }
 }
 

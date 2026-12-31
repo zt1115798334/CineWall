@@ -78,6 +78,19 @@ fun DriveScreen(state: AppState) {
     var entries by remember { mutableStateOf<List<DriveEntry>>(emptyList()) }
     var note by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
+    // 列表排序：0 名称 / 1 时间（新的在上） / 2 大小（大的在上）。目录永远在前，和影视仓的网盘页一致
+    var sort by remember { mutableStateOf(0) }
+    val shown = remember(entries, sort) {
+        entries.sortedWith(
+            compareBy<DriveEntry> { !it.dir }.then(
+                when (sort) {
+                    1 -> compareByDescending { it.mtime }
+                    2 -> compareByDescending { it.size }
+                    else -> compareBy { it.name.lowercase() }
+                }
+            )
+        )
+    }
 
     fun load(target: String) {
         if (source.isBlank()) return
@@ -166,6 +179,16 @@ fun DriveScreen(state: AppState) {
                     load(parent)
                 }) { Text("上一级", color = Gold, fontSize = 14.sp) }
             }
+            TextButton(onClick = { sort = (sort + 1) % 3 }) {
+                Text(
+                    when (sort) {
+                        1 -> "按时间"
+                        2 -> "按大小"
+                        else -> "按名称"
+                    },
+                    color = Gold, fontSize = 14.sp
+                )
+            }
             TextButton(onClick = { load(path) }) { Text("刷新", color = Gold, fontSize = 14.sp) }
             TextButton(onClick = { state.navigate(Screen.Config) }) {
                 Text("回设置", color = Gold, fontSize = 14.sp)
@@ -198,7 +221,7 @@ fun DriveScreen(state: AppState) {
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(entries) { entry ->
+                items(shown) { entry ->
                     DriveRow(entry) {
                         if (entry.dir) {
                             load(entry.path)

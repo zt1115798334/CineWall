@@ -26,7 +26,14 @@ import javax.xml.parsers.DocumentBuilderFactory
  *
  * 不做上传/删除/重命名：这不是网盘管理工具，误操作代价太大。
  */
-data class DriveEntry(val name: String, val path: String, val dir: Boolean, val size: Long = 0L) {
+data class DriveEntry(
+    val name: String,
+    val path: String,
+    val dir: Boolean,
+    val size: Long = 0L,
+    /** 修改时间（毫秒）：影视仓的网盘列表能按时间排，靠的就是这个字段；取不到就是 0。 */
+    val mtime: Long = 0L
+) {
     val isVideo: Boolean
         get() = name.lowercase().let { n ->
             VIDEO_EXT.any { n.endsWith(it) }
@@ -105,7 +112,8 @@ class DriveClient {
                         name = name,
                         path = "$parent/$name",
                         dir = o.optBoolean("is_dir", false),
-                        size = o.optLong("size", 0L)
+                        size = o.optLong("size", 0L),
+                        mtime = parseTime(o.optString("modified"))
                     )
                 }
             }
@@ -193,14 +201,38 @@ class DriveClient {
                 (response.getElementsByTagNameNS("DAV:", "getcontentlength").item(0) as? Element)
                     ?.textContent?.trim()?.toLongOrNull() ?: 0L
             }.getOrDefault(0L)
+            val mtime = runCatching {
+                (response.getElementsByTagNameNS("DAV:", "getlastmodified").item(0) as? Element)
+                    ?.textContent?.trim()?.let { parseTime(it) } ?: 0L
+            }.getOrDefault(0L)
             val name = entryPath.substringAfterLast('/')
             if (name.isBlank()) continue
-            entries += DriveEntry(name, entryPath, dir, size)
+            entries += DriveEntry(name, entryPath, dir, size, mtime)
         }
         return DriveList(entries.sortedWith(compareBy({ !it.dir }, { it.name })))
     }
 
     // ------------------------------------------------------------------ 公共
+
+    /** 时间串 → 毫秒：AList 给 ISO8601，WebDAV 给 RFC1123，解析不了就当 0（排序时沉底）。 */
+    private fun parseTime(raw: String): Long {
+        val text = raw.trim()
+        if (text.isBlank()) return 0L
+        val patterns = listOf(
+            "yyyy-MM-dd'T'HH:mm:ss'Z'",
+            "yyyy-MM-dd'T'HH:mm:ss",
+            "yyyy-MM-dd'T'HH:mm:ssXXX",
+            "EEE, dd MMM yyyy HH:mm:ss zzz",
+            "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        )
+        for (p in patterns) {
+            val t = runCatching {
+                java.text.SimpleDateFormat(p, java.util.Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("GMT") }.parse(text)?.time
+            }.getOrNull()
+            if (t != null && t > 0) return t
+        }
+        return 0L
+    }
 
     private fun postJson(url: String, body: String, token: String): String {
         val builder = Request.Builder()

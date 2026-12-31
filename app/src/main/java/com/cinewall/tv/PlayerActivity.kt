@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -78,6 +79,8 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.cinewall.tv.data.CmsClient
+import com.cinewall.tv.data.DanLine
+import com.cinewall.tv.data.Danmaku
 import com.cinewall.tv.data.HistoryEntry
 import com.cinewall.tv.data.Library
 import com.cinewall.tv.data.ParseApi
@@ -88,6 +91,8 @@ import com.cinewall.tv.data.Resolver
 import com.cinewall.tv.data.SessionSite
 import com.cinewall.tv.data.SessionSource
 import com.cinewall.tv.data.SpiderRuntime
+import com.cinewall.tv.data.SubtitleTrans
+import com.cinewall.tv.ui.DanmakuLayer
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -147,6 +152,17 @@ class PlayerActivity : ComponentActivity() {
     // 真实值在 onCreate 里填。
     private val subtitleState = mutableStateOf("")
 
+    /** 弹幕：开关、当前这一集的弹幕、正在拉取/翻译的提示（都在 onCreate 里从设置填充）。 */
+    private val danOn = mutableStateOf(true)
+    private val danLines = mutableStateOf<List<DanLine>>(emptyList())
+    private val danNote = mutableStateOf("")
+    private var danApi = ""
+    private var danFile = ""
+    private var danJob: Job? = null
+    /** 字幕翻译：一次性动作，不持久化；翻译出来的 srt 落在 cacheDir/sub。 */
+    private val subNote = mutableStateOf("")
+    private var subJob: Job? = null
+
     /** 起播失败自动降级：默认开。三级顺序 = 重试当前线路 → 换下一条线路 → 换下一个源。 */
     private val autoFallback = mutableStateOf(true)
     /** 这一集已经自动救过几次：到 3 次就停手，避免在坏源之间无限打转。 */
@@ -181,6 +197,9 @@ class PlayerActivity : ComponentActivity() {
         SpiderRuntime.attach(applicationContext)
         // 到这里 Context 才真正可用（见 subtitleState 上面的注释）
         subtitleState.value = Store.subtitleUrl(this)
+        danOn.value = Store.danmakuOn(this)
+        danApi = Store.danmakuApi(this)
+        danFile = Store.danmakuFile(this)
         autoFallback.value = Store.autoFallback(this)
 
         val url = intent.getStringExtra(EXTRA_URL).orEmpty()
@@ -390,7 +409,7 @@ class PlayerActivity : ComponentActivity() {
             url.substringBefore('?').lowercase().let { it.endsWith(".m3u") || it.endsWith(".m3u8") }
         val builder = MediaItem.Builder().setUri(url)
         if (isHls) builder.setMimeType(MimeTypes.APPLICATION_M3U8)
-        subtitleState.value.trim().takeIf { it.startsWith("http", true) }?.let { sub ->
+        subtitleState.value.trim().takeIf { it.startsWith("http", true) || it.startsWith("file://", true) }?.let { sub ->
             runCatching {
                 builder.setSubtitleConfigurations(
                     listOf(
@@ -415,6 +434,75 @@ class PlayerActivity : ComponentActivity() {
         exo.setMediaSource(source, beginAt.coerceAtLeast(0L))
         exo.prepare()
         exo.playWhenReady = true
+        loadDanmaku()
+    }
+
+    /**
+     * 拉这一集的弹幕。
+     *
+     * 顺序和影视仓一致：按「片名 + 集数」去弹弹Play 搜剧集 → 拉评论。
+     * 拉不到就静默留空，绝不因为弹幕源挂了影响看片。
+     * 每条弹幕自己的时间轴是相对视频开头的，播放器拖动进度后会自然对上。
+     */
+    private fun loadDanmaku() {
+        danJob?.cancel()
+        danLines.value = emptyList()
+        if (!danOn.value) {
+            danNote.value = ""
+            return
+        }
+        val session = sessionState.value ?: return
+        val episode = session.line?.episodes?.getOrNull(episodeIndexState.intValue) ?: return
+        danNote.value = "弹幕加载中…"
+        danJob = lifecycleScope.launch {
+            val list = Danmaku.load(
+                session.vodName,
+                episode.name,
+                episodeIndexState.intValue,
+                danApi,
+                danFile
+            )
+            danLines.value = list
+            danNote.value = when {
+                list.isEmpty() -> "本集没找到弹幕：可在下面贴一个弹幕 xml/json 地址"
+                else -> "弹幕 ${list.size} 条"
+            }
+        }
+    }
+
+    private fun toggleDanmaku() {
+        danOn.value = !danOn.value
+        Store.saveDanmakuOn(this, danOn.value)
+        if (danOn.value) loadDanmaku() else danLines.value = emptyList()
+    }
+
+    /**
+     * 外挂字幕一键中译（网盘片内嵌字幕基本是外语）。
+     *
+     * 走 [SubtitleTrans]：下载 → 按时间轴切块 → 分批翻译 → 写 cacheDir 的 srt，
+     * 拿到本地文件后以它作外挂字幕从当前进度重开这一集，不丢进度。
+     */
+    private fun translateSubtitle() {
+        val src = subtitleState.value.trim()
+        if (src.isBlank()) {
+            subNote.value = "先在上面填一个 srt/vtt 地址"
+            return
+        }
+        val lang = Store.subtitleTranslateLang(this)
+        subJob?.cancel()
+        subNote.value = "翻译中…（字幕越多越久，别退出播放页）"
+        subJob = lifecycleScope.launch {
+            val file = SubtitleTrans.translate(applicationContext, src, lang)
+            if (file == null) {
+                subNote.value = "翻译失败：字幕下不来、或者翻译服务不可达"
+                return@launch
+            }
+            subNote.value = "已翻译并载入：${file.name}（${file.length() / 1024} KB）"
+            // 翻译产物在 cacheDir，不写进设置：清了缓存就是失效地址，别让它跟着进配置文件
+            subtitleState.value = "file://${file.absolutePath}"
+            sheet.value = null
+            openEpisode(lineIndexState.intValue, episodeIndexState.intValue, posMs.longValue)
+        }
     }
 
     private fun autoNext() {
@@ -924,6 +1012,22 @@ class PlayerActivity : ComponentActivity() {
                 }
             )
 
+            // 弹幕：压在画面上、控制层下面。宽度铺满、高度压在 62%，别糊住字幕区
+            if (danOn.value && danLines.value.isNotEmpty()) {
+                DanmakuLayer(
+                    lines = danLines.value,
+                    posMs = { player?.currentPosition ?: 0L },
+                    alpha = Store.danmakuAlpha(this@PlayerActivity),
+                    textScale = Store.danmakuScale(this@PlayerActivity),
+                    speedSec = Store.danmakuSpeed(this@PlayerActivity),
+                    laneCount = Store.danmakuLanes(this@PlayerActivity),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.62f)
+                        .align(Alignment.TopCenter)
+                )
+            }
+
             // 空白区手势（影视仓同样的交互：5 秒无操作自动收起控制层）
             // 单击 = 显隐控制层；双击左/右 1/3 = ±10 秒；双击中间 = 播放/暂停。
             Box(
@@ -1259,6 +1363,60 @@ class PlayerActivity : ComponentActivity() {
                         OutlinedButton(onClick = { applySubtitle("") }) {
                             Text("清除", color = Color.White, fontSize = 13.sp)
                         }
+                    }
+                    // 外挂字幕一键中译：网盘片的内嵌字幕基本是外语，这里翻完直接换成本地 srt
+                    if (subtitleState.value.isNotBlank()) {
+                        OutlinedButton(onClick = { translateSubtitle() }) {
+                            Text(if (subJob?.isActive == true) "翻译中…" else "翻译成中文", color = Color(0xFFF3C767), fontSize = 13.sp)
+                        }
+                    }
+                }
+                if (subNote.value.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(subNote.value, color = Color(0xFF9FB08A), fontSize = 11.sp)
+                }
+
+                // 弹幕：和影视仓一样是「这一集有没有弹幕」的实况，不是只给个开关
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(onClick = { toggleDanmaku() }) {
+                        Text("弹幕：${if (danOn.value) "开" else "关"}", color = Color.White, fontSize = 13.sp)
+                    }
+                    OutlinedButton(onClick = { if (danOn.value) loadDanmaku() }) {
+                        Text("重拉弹幕", color = Color.White, fontSize = 13.sp)
+                    }
+                    Text(
+                        danNote.value.ifBlank { if (danOn.value) "等待弹幕源" else "弹幕已关闭" },
+                        color = Color(0xFF9A9A9A), fontSize = 11.sp
+                    )
+                }
+
+                // 外挂弹幕：内置源拉不到时，贴一个 B 站 XML 或弹弹Play JSON 地址就能有弹幕
+                var danInput by remember { mutableStateOf(danFile) }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = danInput,
+                        onValueChange = { danInput = it },
+                        singleLine = true,
+                        placeholder = { Text("弹幕文件：https://…/danmu.xml 或 .json（可选）", color = Color(0xFF7A7A7A), fontSize = 12.sp) },
+                        textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 12.sp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(onClick = {
+                        danFile = danInput.trim()
+                        Store.saveDanmakuFile(this@PlayerActivity, danFile)
+                        loadDanmaku()
+                    }) { Text("载入", color = Color.White, fontSize = 13.sp) }
+                    if (danFile.isNotBlank()) {
+                        OutlinedButton(onClick = {
+                            danFile = ""
+                            danInput = ""
+                            Store.saveDanmakuFile(this@PlayerActivity, "")
+                            loadDanmaku()
+                        }) { Text("清除", color = Color.White, fontSize = 13.sp) }
                     }
                 }
 

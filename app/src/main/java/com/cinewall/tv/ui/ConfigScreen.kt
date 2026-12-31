@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -859,6 +860,8 @@ fun ConfigScreen(state: AppState) {
 
         DataPanel(state)
 
+        PlayExtrasPanel()
+
         DisplayPanel(state)
 
         if (state.sites.isNotEmpty()) {
@@ -1018,6 +1021,136 @@ private fun DataPanel(state: AppState) {
             TextButton(onClick = { state.clearCrashLog() }) {
                 Text("清除日志", color = Gold, fontSize = 12.sp)
             }
+        }
+    }
+}
+
+/**
+ * 弹幕与字幕（对齐影视仓/FongMi 播放设置里的「弹幕」「字幕/翻译服务」两项）。
+ *
+ * 弹幕源用弹弹Play 公开接口（影视仓同款），这里只暴露「开关 + 字号 + 速度 + 行数 + 接口地址」；
+ * 字幕翻译是外挂字幕的补充手段，目标语言给四档，翻译走公共端点，不需要账号。
+ */
+@Composable
+private fun PlayExtrasPanel() {
+    val ctx = LocalContext.current
+    var danOn by remember { mutableStateOf(Store.danmakuOn(ctx)) }
+    var alpha by remember { mutableStateOf(Store.danmakuAlpha(ctx)) }
+    var scale by remember { mutableStateOf(Store.danmakuScale(ctx)) }
+    var speed by remember { mutableStateOf(Store.danmakuSpeed(ctx)) }
+    var lanes by remember { mutableStateOf(Store.danmakuLanes(ctx)) }
+    var api by remember { mutableStateOf(Store.danmakuApi(ctx)) }
+    var apiEdit by remember { mutableStateOf(false) }
+    var lang by remember { mutableStateOf(Store.subtitleTranslateLang(ctx)) }
+
+    Spacer(Modifier.height(18.dp))
+    Text("弹幕与字幕", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    Spacer(Modifier.height(4.dp))
+    Text(
+        "弹幕按「片名 + 集数」自动从弹弹Play 拉取，和影视仓用的是同一套源；" +
+            "拉不到就静默不显示，不影响看片。字幕翻译用于网盘片：外挂一个字幕地址后在播放页点一下就能变中文。",
+        color = TextDim, fontSize = 11.sp
+    )
+
+    Spacer(Modifier.height(8.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("弹幕", color = TextDim, fontSize = 13.sp)
+        Spacer(Modifier.width(10.dp))
+        Pill(if (danOn) "已开启" else "已关闭", selected = danOn) {
+            danOn = !danOn
+            Store.saveDanmakuOn(ctx, danOn)
+        }
+        Spacer(Modifier.width(10.dp))
+        Text("字号", color = TextDim, fontSize = 13.sp)
+        Spacer(Modifier.width(6.dp))
+        listOf(0.8f to "小", 1f to "中", 1.3f to "大").forEach { (v, label) ->
+            Pill(label, selected = kotlin.math.abs(scale - v) < 0.05f) {
+                scale = v
+                Store.saveDanmakuScale(ctx, v)
+            }
+            Spacer(Modifier.width(6.dp))
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("密度", color = TextDim, fontSize = 13.sp)
+        Spacer(Modifier.width(10.dp))
+        Text("${lanes} 行", color = Gold, fontSize = 13.sp)
+        Spacer(Modifier.width(8.dp))
+        Pill("稀", selected = lanes <= 4) {
+            lanes = 4; Store.saveDanmakuLanes(ctx, 4)
+        }
+        Spacer(Modifier.width(6.dp))
+        Pill("中", selected = lanes in 5..7) {
+            lanes = 6; Store.saveDanmakuLanes(ctx, 6)
+        }
+        Spacer(Modifier.width(6.dp))
+        Pill("密", selected = lanes >= 8) {
+            lanes = 9; Store.saveDanmakuLanes(ctx, 9)
+        }
+        Spacer(Modifier.width(12.dp))
+        Text("速度", color = TextDim, fontSize = 13.sp)
+        Spacer(Modifier.width(6.dp))
+        Pill("快", selected = speed <= 7.5f) { speed = 7f; Store.saveDanmakuSpeed(ctx, 7f) }
+        Spacer(Modifier.width(6.dp))
+        Pill("中", selected = speed > 7.5f && speed < 11f) { speed = 9f; Store.saveDanmakuSpeed(ctx, 9f) }
+        Spacer(Modifier.width(6.dp))
+        Pill("慢", selected = speed >= 11f) { speed = 13f; Store.saveDanmakuSpeed(ctx, 13f) }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("透明度", color = TextDim, fontSize = 13.sp)
+        Spacer(Modifier.width(10.dp))
+        listOf(0.5f to "淡", 0.85f to "中", 1f to "实").forEach { (v, label) ->
+            Pill(label, selected = kotlin.math.abs(alpha - v) < 0.08f) {
+                alpha = v
+                Store.saveDanmakuAlpha(ctx, v)
+            }
+            Spacer(Modifier.width(6.dp))
+        }
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("弹幕接口", color = TextDim, fontSize = 13.sp)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            if (api.isBlank()) "内置弹弹Play（推荐）" else api.take(46),
+            color = if (api.isBlank()) Gold else Color(0xFFC2C2CC), fontSize = 12.sp
+        )
+        Spacer(Modifier.width(8.dp))
+        TextButton(onClick = { apiEdit = !apiEdit }) {
+            Text(if (apiEdit) "收起" else "自定义", color = Gold, fontSize = 12.sp)
+        }
+    }
+    if (apiEdit) {
+        Text(
+            "自定义接口用 {name} 与 {ep} 两个占位，例如 https://x.com/dan?name={name}&ep={ep}；" +
+                "返回 {\"comments\":[{\"p\":\"12.5,1,16777215\",\"m\":\"弹幕\"}]}。留空存回去就是内置源。",
+            color = TextDim, fontSize = 11.sp
+        )
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = api,
+                onValueChange = { api = it },
+                singleLine = true,
+                placeholder = { Text("https://…/dan?name={name}&ep={ep}", color = Color(0xFF7A7A7A), fontSize = 12.sp) },
+                textStyle = androidx.compose.ui.text.TextStyle(color = TextMain, fontSize = 12.sp),
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(onClick = { Store.saveDanmakuApi(ctx, api) }) {
+                Text("保存", color = Gold, fontSize = 12.sp)
+            }
+        }
+    }
+
+    Spacer(Modifier.height(6.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("字幕翻译目标语言", color = TextDim, fontSize = 13.sp)
+        Spacer(Modifier.width(10.dp))
+        listOf("zh-CN" to "简中", "zh-TW" to "繁中", "en" to "英文", "ja" to "日文").forEach { (code, label) ->
+            Pill(label, selected = lang == code) {
+                lang = code
+                Store.saveSubtitleTranslateLang(ctx, code)
+            }
+            Spacer(Modifier.width(6.dp))
         }
     }
 }
