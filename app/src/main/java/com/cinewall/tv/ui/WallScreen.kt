@@ -64,6 +64,8 @@ fun WallScreen(state: AppState) {
     // 每行第一张卡的 FocusRequester：从详情返回时把焦点还给「刚看的那一行」。
     // 用行号而不是标题做键 —— 聚合墙会被切成多屏，多屏共用同一个标题。
     val rowRequests = remember { mutableMapOf<Int, FocusRequester>() }
+    // 首次铺墙只定位一次（见下方 LaunchedEffect），续页不再打断滚动位置
+    val locateOnce = remember { booleanArrayOf(false) }
 
     Column(Modifier.fillMaxSize().background(Bg)) {
         Header(state)
@@ -86,9 +88,13 @@ fun WallScreen(state: AppState) {
                 val historyChunks = remember(state.history, columns) { state.history.chunked(columns) }
                 val rowChunks = remember(state.rows, columns) { state.rows.map { it.items.chunked(columns) } }
 
+                // 只定位一次：带返回目标时定位到那一行，否则定位到顶。
+                // 续页（rows 变长）不能重跑，否则用户滚到底部触发加载后会被弹回第一行。
                 LaunchedEffect(state.rows.size, columns) {
-                    if (state.rows.isEmpty()) return@LaunchedEffect
+                    if (state.rows.isEmpty()) { locateOnce[0] = false; return@LaunchedEffect }
                     val target = state.takeFocus(Screen.Wall.tag)
+                    if (target == null && locateOnce[0]) return@LaunchedEffect
+                    locateOnce[0] = true
                     val index = state.rows.indexOfFirst { it.title == target?.rowKey }
                         .takeIf { it >= 0 } ?: 0
                     // 行不再是一个 item 而是一屏一个 item，偏移要按 chunk 数累加

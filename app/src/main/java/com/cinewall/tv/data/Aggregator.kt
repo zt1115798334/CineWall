@@ -84,10 +84,22 @@ object Aggregator {
         if (groups.size < 2) return null
 
         val items = groups.values.map { group ->
-            // 取第一条做门面；多源时把有几源、哪几个源带上，卡片角标要用
-            val head = group.first()
+            // 门面不能随便取第一条：饭太硬里有站点的列表根本不返回 pic，
+            // 谁先出现就用谁的话，墙上这些卡片就是一片黑格子。
+            // 所以优先挑「有海报」的那条做门面，评分/备注也顺手从组内补齐。
+            val head = group.firstOrNull { it.vod.pic.isNotBlank() } ?: group.first()
             val sites = group.map { it.site.name }.distinct()
+            val poster = head.vod.pic.ifBlank { group.firstNotNullOfOrNull { it.vod.pic.takeIf { v -> v.isNotBlank() } } ?: "" }
+            val score = head.vod.score.ifBlank {
+                group.firstNotNullOfOrNull { it.vod.score.takeIf { v -> v.isNotBlank() } } ?: ""
+            }
+            val remarks = head.vod.remarks.ifBlank {
+                group.firstNotNullOfOrNull { it.vod.remarks.takeIf { v -> v.isNotBlank() } } ?: ""
+            }
             head.vod.copy(
+                pic = poster,
+                score = score,
+                remarks = remarks,
                 sourceCount = sites.size,
                 sourceNames = if (sites.size > 1) sites.joinToString("、") else "",
                 sourceKeys = group.map { it.site.key }.distinct()

@@ -59,19 +59,28 @@ class CineWallApp : Application(), ImageLoaderFactory {
  */
 private object PosterHeaderInterceptor : Interceptor {
 
+    /** 图床大多按 UA 放行；用 okhttp/x 这种默认值会被当成爬虫打回。 */
+    private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) Chrome/122.0 Safari/537.36"
+
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val raw = request.url.toString()
-        if (!raw.contains("@")) return chain.proceed(request)
 
+        // 不管地址里有没有 @ 尾巴，都要走一遍：没有尾巴的豆瓣直链同样要 Referer。
         val parts = PosterUrl.split(raw)
-        if (parts.headers.isEmpty()) return chain.proceed(request)
-        val clean = parts.url.toHttpUrlOrNull() ?: return chain.proceed(request)
+        val builder = request.newBuilder()
 
-        val builder = request.newBuilder().url(clean)
+        if (parts.url != raw) {
+            val clean = parts.url.toHttpUrlOrNull() ?: return chain.proceed(request)
+            builder.url(clean)
+        }
         // 先铺默认值，再让 URL 里显式写的覆盖
         if (parts.headers.keys.none { it.equals("referer", true) }) {
             builder.header("Referer", PosterUrl.DEFAULT_REFERER)
+        }
+        if (parts.headers.keys.none { it.equals("user-agent", true) }) {
+            builder.header("User-Agent", UA)
         }
         parts.headers.forEach { (k, v) -> builder.header(k, v) }
         return chain.proceed(builder.build())

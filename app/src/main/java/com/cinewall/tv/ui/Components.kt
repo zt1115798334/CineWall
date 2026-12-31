@@ -62,12 +62,17 @@ fun PosterCard(
             .clickable(onClick = onClick)
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Color(0xFF101014))) {
-            AsyncImage(
-                model = vod.pic,
-                contentDescription = vod.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            // 底层永远先铺一张占位：pic 为空、或者图床 403/超时，露出来的也是「片名首字 + 暗渐变」，
+            // 而不是一块纯黑——一整面墙几十个黑格子看起来就像 App 挂了。
+            PosterFallback(vod.name)
+            if (vod.pic.isNotBlank()) {
+                AsyncImage(
+                    model = vod.pic,
+                    contentDescription = vod.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
             // 聚合行专用角标：这个片子有几个站能看。少于两源不标（标「1 源」是废话）
             if (vod.sourceCount > 1) {
                 Text(
@@ -127,5 +132,32 @@ fun Pill(text: String, selected: Boolean = false, modifier: Modifier = Modifier,
             .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
         Text(text, color = foreground, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * 海报占位：取片名里第一个有意义的字符放中央，配一层从深到浅的竖渐变。
+ * 作用不是好看，而是把「没图」和「加载失败」都变成可辨认的东西——
+ * 用户在墙上滚几十屏时，能靠首字认出是哪部片，也知道这里本来该有个封面。
+ */
+@Composable
+fun PosterFallback(name: String, modifier: Modifier = Modifier) {
+    val ch = name.trim().firstOrNull { !it.isWhitespace() }?.toString() ?: "·"
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    listOf(Color(0xFF1B1B22), Color(0xFF0E0E12))
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = ch,
+            color = Gold.copy(alpha = 0.30f),
+            fontSize = 44.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+        )
     }
 }
