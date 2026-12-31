@@ -10,6 +10,7 @@ import com.cinewall.tv.data.Backup
 import com.cinewall.tv.data.CmsClient
 import com.cinewall.tv.data.ConfigCandidate
 import com.cinewall.tv.data.ConfigCache
+import com.cinewall.tv.data.ConfigProfile
 import com.cinewall.tv.data.ConfigLoader
 import com.cinewall.tv.data.SpiderRuntime
 import com.cinewall.tv.data.SpiderSource
@@ -154,6 +155,46 @@ class AppState(private val context: Context) {
         private set
 
     var rows by mutableStateOf<List<WallRow>>(emptyList())
+        private set
+
+    // --------------------------------------------------------- 应用内更新
+
+    var updateRelease by mutableStateOf<com.cinewall.tv.data.Updater.Release?>(null)
+        private set
+
+    var updateNote by mutableStateOf("")
+        private set
+
+    var updateChecking by mutableStateOf(false)
+        private set
+
+    /**
+     * 查新版本。silent = 启动时后台查：查到才说话，查不到/网络挂了都不打扰。
+     */
+    fun checkUpdate(silent: Boolean = false) {
+        if (updateChecking) return
+        scope.launch {
+            updateChecking = true
+            if (!silent) updateNote = "正在检查…"
+            val result = withContext(Dispatchers.IO) {
+                runCatching { com.cinewall.tv.data.Updater.latest() }
+            }
+            updateChecking = false
+            result.onSuccess { release ->
+                updateRelease = release
+                updateNote = when {
+                    release != null -> "发现新版本 ${release.tag}（当前 ${com.cinewall.tv.data.Updater.currentName()}）"
+                    silent -> ""
+                    else -> "已是最新版本 ${com.cinewall.tv.data.Updater.currentName()}"
+                }
+            }.onFailure {
+                if (!silent) updateNote = "检查失败：网络不可达或被 GitHub 限流，稍后再试"
+            }
+        }
+    }
+
+    /** 常用资源接口（饭太硬 / 自建 / 朋友分享的仓库），设置页一键切换。 */
+    var profiles by mutableStateOf<List<ConfigProfile>>(emptyList())
         private set
 
     /**
@@ -574,6 +615,8 @@ class AppState(private val context: Context) {
 
     fun boot() {
         parses = decodeParses(Store.parsesJson(context))
+        profiles = Store.profiles(context)
+        if (Store.autoUpdateCheck(context)) checkUpdate(silent = true)
 
         // ① 配置缓存：站点表 / 解析接口 / spider 清单先就绪。
         // 外面那个地址冷启动要 1–3 秒（302 + HTML + 可能二次拉取），这段时间分类点不了、
@@ -636,6 +679,55 @@ class AppState(private val context: Context) {
     fun reloadLibrary() {
         favorites = Library.favorites(context)
         history = Library.history(context)
+    }
+
+    /**
+     * 把当前地址存进「常用接口」。名字留空时用域名当标签（饭太硬 这种一眼能认）。
+     * 同一地址只留一条，最多 12 套 —— 再多在遥控器上就翻不动了。
+     */
+    fun saveProfile(name: String = "") {
+        val url = configUrl.trim()
+        if (url.isBlank()) {
+            status = "当前资源接口是空的，先填地址再存"
+            return
+        }
+        val label = name.trim().ifBlank {
+            runCatching { java.net.URI(url).host }.getOrNull()
+                ?.removePrefix("www.")?.ifBlank { null } ?: url.take(24)
+        }
+        profiles = (profiles.filterNot { it.url == url } + ConfigProfile(label, url)).take(12)
+        Store.saveProfiles(context, profiles)
+        status = "已存为常用接口：$label"
+    }
+
+    fun removeProfile(url: String) {
+        profiles = profiles.filterNot { it.url == url }
+        Store.saveProfiles(context, profiles)
+        status = "已从常用接口里移除"
+    }
+
+    /**
+     * 一键切换资源接口。
+     * 换源必须先把墙清空：不清的话新接口的片会叠在旧接口的墙上，用户根本分不清哪张卡是活的。
+     */
+    fun switchProfile(p: ConfigProfile) {
+        if (p.url == configUrl) {
+            status = "已经在用「${p.name}」"
+            return
+        }
+        rows = emptyList()
+        wallSources = emptyList()
+        aggVod = null
+        aggSources = emptyList()
+        screen = Screen.Wall
+        saveConfig(p.url, serverUrl)
+    }
+
+    /** 上一次用的线路名，详情页默认落在这一条上（跨片记忆）。 */
+    fun lastLineName(): String = Store.lastLineName(context)
+
+    fun rememberLine(name: String) {
+        if (name.isNotBlank()) Store.saveLastLineName(context, name)
     }
 
     fun saveConfig(url: String, server: String) {
@@ -1015,6 +1107,7 @@ class AppState(private val context: Context) {
 
     fun play(vod: Vod, site: TvSite, line: PlayLine, lineIndex: Int, episode: Episode, episodeIndex: Int, startMs: Long = 0L) {
         if (episode.url.isBlank()) return
+        rememberLine(line.name)
         val entry = HistoryEntry(
             site = StoredSite.of(site),
             vodId = vod.id,

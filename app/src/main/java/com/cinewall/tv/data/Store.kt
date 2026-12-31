@@ -24,6 +24,11 @@ object Store {
     private const val KEY_LIVE_FAV = "live_fav"
     private const val KEY_AUTO_FALLBACK = "auto_fallback"
     private const val KEY_SEARCH_HIST = "search_history"
+    private const val KEY_SKIP_INTRO = "skip_intro_sec"
+    private const val KEY_SKIP_OUTRO = "skip_outro_sec"
+    private const val KEY_LAST_LINE = "last_line_name"
+    private const val KEY_PROFILES = "config_profiles"
+    private const val KEY_AUTO_UPDATE = "auto_update_check"
 
     private fun sp(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -183,4 +188,67 @@ object Store {
     fun saveHistoryLimit(context: Context, value: Int) {
         sp(context).edit().putInt(KEY_HIST_LIMIT, value.coerceIn(10, 1000)).apply()
     }
+
+    // ------------------------------------------------------------ 播放：跳过片头片尾
+
+    /** 片头跳过秒数：0 = 不跳。只在「从 0 起播」时生效，续播的进度不会被它推走。 */
+    fun skipIntroSec(context: Context): Int = sp(context).getInt(KEY_SKIP_INTRO, 0).coerceIn(0, 600)
+
+    fun saveSkipIntroSec(context: Context, value: Int) {
+        sp(context).edit().putInt(KEY_SKIP_INTRO, value.coerceIn(0, 600)).apply()
+    }
+
+    /** 片尾提前多少秒算「这集看完了」，自动进下一集。0 = 不跳。 */
+    fun skipOutroSec(context: Context): Int = sp(context).getInt(KEY_SKIP_OUTRO, 0).coerceIn(0, 300)
+
+    fun saveSkipOutroSec(context: Context, value: Int) {
+        sp(context).edit().putInt(KEY_SKIP_OUTRO, value.coerceIn(0, 300)).apply()
+    }
+
+    // ------------------------------------------------------------ 记住上次用的线路
+
+    /** 上一次实际播放的线路名（如 `ffm3u8`）。同一部片再进来，默认就落在这条线上。 */
+    fun lastLineName(context: Context): String = sp(context).getString(KEY_LAST_LINE, "").orEmpty()
+
+    fun saveLastLineName(context: Context, name: String) {
+        sp(context).edit().putString(KEY_LAST_LINE, name.trim()).apply()
+    }
+
+    // ------------------------------------------------------------ 常用资源接口（多套一键切换）
+
+    fun profiles(context: Context): List<ConfigProfile> {
+        val raw = sp(context).getString(KEY_PROFILES, "").orEmpty()
+        if (raw.isBlank()) return emptyList()
+        val out = ArrayList<ConfigProfile>()
+        runCatching {
+            val arr = org.json.JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val url = o.optString("url").trim()
+                if (url.isEmpty()) continue
+                out += ConfigProfile(o.optString("name").trim().ifBlank { url }, url)
+            }
+        }
+        return out
+    }
+
+    fun saveProfiles(context: Context, list: List<ConfigProfile>) {
+        val arr = org.json.JSONArray()
+        list.forEach { p ->
+            arr.put(org.json.JSONObject().put("name", p.name).put("url", p.url))
+        }
+        sp(context).edit().putString(KEY_PROFILES, arr.toString()).apply()
+    }
+
+    // ------------------------------------------------------------ 更新检查
+
+    /** 启动时是否静默查一次新版本（查到只在设置页提示，不打扰用户）。 */
+    fun autoUpdateCheck(context: Context): Boolean = sp(context).getBoolean(KEY_AUTO_UPDATE, true)
+
+    fun saveAutoUpdateCheck(context: Context, value: Boolean) {
+        sp(context).edit().putBoolean(KEY_AUTO_UPDATE, value).apply()
+    }
 }
+
+/** 一套资源接口（饭太硬、自建、朋友分享的仓库地址…），设置页可一键切换。 */
+data class ConfigProfile(val name: String, val url: String)

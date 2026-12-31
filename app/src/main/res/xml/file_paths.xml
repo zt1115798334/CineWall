@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 更新包落在 getExternalFilesDir(DOWNLOADS)/update/ -->
+    <external-files-path name="update" path="." />
+    <files-path name="internal" path="." />
+</paths>

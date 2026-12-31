@@ -85,11 +85,16 @@ fun DetailScreen(state: AppState) {
     val lines = remember(vod.id, vod.playFrom, vod.playUrl) { PlayParser.lines(vod, site.api) }
     // 默认落到「能直接播」的那条线路上：采集源第一条往往是 `/share/<hash>` 分享页（HTML），
     // 选中它点播放只会黑屏，用户会以为 App 坏了。真能出片的通常是 `ffm3u8` 这类直链线路。
+    // 线路默认选中优先级：① 这部片上次看的那条 → ② 上次用过的线路名（跨片记忆）
+    // → ③ 第一条能直接播的（采集源第一条常是分享页 HTML，选中只会黑屏）→ ④ 第 0 条
     var lineIndex by remember(vod.id) {
-        mutableStateOf(
-            lines.indexOfFirst { line -> line.episodes.any { PlayParser.looksPlayable(it.url) } }
-                .takeIf { it >= 0 } ?: 0
-        )
+        val resumeName = state.historyFor(vod, site)?.lineName.orEmpty()
+        val lastName = state.lastLineName()
+        val resumable = lines.indexOfFirst { it.name.isNotBlank() && it.name == resumeName }
+        val remembered = lines.indexOfFirst { it.name.isNotBlank() && it.name == lastName }
+        val playable = lines.indexOfFirst { line -> line.episodes.any { PlayParser.looksPlayable(it.url) } }
+        val pick = listOf(resumable, remembered, playable).firstOrNull { it >= 0 } ?: 0
+        mutableStateOf(pick)
     }
     val isFavorite = state.isFavorite(vod, site)
     val resumeEntry = state.historyFor(vod, site)

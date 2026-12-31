@@ -123,6 +123,13 @@ class PlayerActivity : ComponentActivity() {
     private var lastInteract = System.currentTimeMillis()
     private val speedState = mutableFloatStateOf(1f)
 
+    /** 跳过片头/片尾（毫秒，0 = 关）。开播时读一次，设置改了下次播放生效。 */
+    private var skipIntroMs = 0L
+    private var skipOutroMs = 0L
+
+    /** 片尾只跳一次：跳完立刻切下一集，别在最后一集里反复触发。 */
+    private var outroDone = false
+
     /** 长按确认键的临时 2 倍速状态，松手要还原成 [speedBeforeHold]。 */
     private var speedHolding = false
     private var speedBeforeHold = 1f
@@ -368,7 +375,14 @@ class PlayerActivity : ComponentActivity() {
         }
         val item = builder.build()
         val source: MediaSource = DefaultMediaSourceFactory(dataSource).createMediaSource(item)
-        exo.setMediaSource(source, startMs.coerceAtLeast(0L))
+        // 片头跳过：只在「还没看进去」（进度小于片头）时生效，
+        // 已经看到 20 分钟的续播不能被推回 90 秒。
+        skipIntroMs = Store.skipIntroSec(applicationContext) * 1000L
+        skipOutroMs = Store.skipOutroSec(applicationContext) * 1000L
+        outroDone = false
+        val beginAt = if (skipIntroMs > 0 && startMs < skipIntroMs) skipIntroMs else startMs
+        if (beginAt > startMs && beginAt > 0) flashHint("已跳过片头 ${beginAt / 1000} 秒")
+        exo.setMediaSource(source, beginAt.coerceAtLeast(0L))
         exo.prepare()
         exo.playWhenReady = true
     }
@@ -742,6 +756,15 @@ class PlayerActivity : ComponentActivity() {
                     videoSize.value = if (video != null && video.width > 0 && video.height > 0) {
                         "${video.width}×${video.height}"
                     } else ""
+                    // 片尾跳过：剩不到 N 秒就当这集看完，直接进下一集
+                    if (skipOutroMs > 0 && !outroDone) {
+                        val total = exo.duration
+                        if (total > 0L && total - exo.currentPosition <= skipOutroMs) {
+                            outroDone = true
+                            flashHint("片尾已跳过")
+                            autoNext()
+                        }
+                    }
                     // 一直转圈也是一种失败：转满 20 秒就按冲突处理，别让用户干等
                     if (bufferingSince > 0L && System.currentTimeMillis() - bufferingSince > 20_000L) {
                         bufferingSince = 0L

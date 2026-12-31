@@ -5,6 +5,7 @@ import com.cinewall.tv.data.BuiltinSources
 import com.cinewall.tv.data.Decode
 import com.cinewall.tv.data.Store
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +39,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
 import com.cinewall.tv.AppState
+import com.cinewall.tv.data.Updater
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.File
 import com.cinewall.tv.Screen
 
 @Composable
@@ -58,6 +65,8 @@ fun ConfigScreen(state: AppState) {
     var webdavUrl by remember { mutableStateOf(Store.webdavUrl(localCtx)) }
     var webdavUser by remember { mutableStateOf(Store.webdavUser(localCtx)) }
     var webdavPass by remember { mutableStateOf(Store.webdavPass(localCtx)) }
+    var skipIntro by remember { mutableStateOf(Store.skipIntroSec(localCtx).toString()) }
+    var skipOutro by remember { mutableStateOf(Store.skipOutroSec(localCtx).toString()) }
 
     Column(
         Modifier
@@ -140,6 +149,43 @@ fun ConfigScreen(state: AppState) {
             }
             TextButton(onClick = { state.navigate(Screen.Wall) }) {
                 Text("返回影视墙", color = Gold, fontSize = 14.sp)
+            }
+        }
+
+        // ------------------------------------------------ 常用接口（多套一键切换）
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(
+                onClick = { state.saveProfile() },
+                colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+            ) { Text("存为常用接口", fontSize = 13.sp) }
+            Text(
+                if (state.profiles.isEmpty()) {
+                    "同一个地址存一次，以后墙不出片就能一键换一套，不用重新粘贴。"
+                } else {
+                    "点名字切换接口；当前在用的高亮。"
+                },
+                color = TextDim, fontSize = 12.sp
+            )
+        }
+        if (state.profiles.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                state.profiles.forEach { p ->
+                    Pill(p.name, selected = p.url == state.configUrl) {
+                        configUrl = p.url
+                        state.switchProfile(p)
+                    }
+                    if (p.url == state.configUrl) {
+                        TextButton(onClick = { state.removeProfile(p.url) }) {
+                            Text("移除", color = TextDim, fontSize = 11.sp)
+                        }
+                    }
+                }
             }
         }
 
@@ -321,11 +367,52 @@ fun ConfigScreen(state: AppState) {
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextField(
+                value = skipIntro,
+                onValueChange = { skipIntro = it.filter { c -> c.isDigit() }.take(3) },
+                singleLine = true,
+                label = { Text("跳过片头（秒，0=不跳）") },
+                modifier = Modifier.width(210.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+            TextField(
+                value = skipOutro,
+                onValueChange = { skipOutro = it.filter { c -> c.isDigit() }.take(3) },
+                singleLine = true,
+                label = { Text("片尾提前（秒，0=不跳）") },
+                modifier = Modifier.width(210.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+            Text(
+                "片头只在「从 0 起播」时跳，看到一半的续播不会被推回去。",
+                color = TextDim, fontSize = 12.sp
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(
                 onClick = {
                     Store.saveSubtitleUrl(localCtx, subtitleUrl)
                     Store.saveLiveUrl(localCtx, liveUrl)
                     Store.saveEpgUrl(localCtx, epgUrl)
+                    Store.saveSkipIntroSec(localCtx, skipIntro.toIntOrNull() ?: 0)
+                    Store.saveSkipOutroSec(localCtx, skipOutro.toIntOrNull() ?: 0)
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
             ) { Text("保存播放设置", fontSize = 13.sp) }
@@ -521,6 +608,7 @@ fun ConfigScreen(state: AppState) {
         DataPanel(state)
 
         DisplayPanel(state)
+        UpdatePanel(state)
 
         if (state.sites.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))
@@ -625,5 +713,103 @@ private fun DisplayPanel(state: AppState) {
         TextButton(onClick = { state.toggleForceCompact() }) {
             Text(if (state.forceCompact) "已开启 · 点此关闭" else "已关闭 · 点此开启", color = Gold, fontSize = 13.sp)
         }
+    }
+}
+
+/**
+ * 关于与更新。
+ *
+ * 自签名分发没有应用市场，更新只能靠自己：读 GitHub Releases 的 latest，比对版本号，
+ * 有新版就用系统 DownloadManager 下包、经 FileProvider 交给安装器。
+ * 启动时会静默查一次（只查到新版才在设置页亮提示），不弹窗、不打扰。
+ */
+@Composable
+private fun UpdatePanel(state: AppState) {
+    val ctx = LocalContext.current
+    var downloadId by remember { mutableStateOf(-1L) }
+    var progress by remember { mutableStateOf(0f) }
+    var installable by remember { mutableStateOf<File?>(null) }
+    var autoCheck by remember { mutableStateOf(Store.autoUpdateCheck(ctx)) }
+    val release = state.updateRelease
+
+    // 下载中：每秒查一次进度，文件落盘就切成「安装」
+    LaunchedEffect(downloadId) {
+        if (downloadId <= 0L) return@LaunchedEffect
+        while (true) {
+            val pair = withContext(Dispatchers.IO) { Updater.progress(ctx, downloadId) }
+            if (pair.second > 0L) progress = pair.first.toFloat() / pair.second
+            val done = withContext(Dispatchers.IO) { release?.let { Updater.downloadedFile(ctx, it) } }
+            if (done != null) {
+                installable = done
+                progress = 1f
+                break
+            }
+            delay(1000)
+        }
+    }
+
+    Spacer(Modifier.height(20.dp))
+    Text("关于与更新", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    Spacer(Modifier.height(4.dp))
+    Text("当前版本 ${Updater.currentName()}", color = TextDim, fontSize = 12.sp)
+    Spacer(Modifier.height(8.dp))
+
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Button(
+            onClick = { state.checkUpdate(silent = false) },
+            colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+        ) { Text(if (state.updateChecking) "检查中…" else "检查更新", fontSize = 13.sp) }
+
+        Pill("自动检查", selected = autoCheck) {
+            autoCheck = !autoCheck
+            Store.saveAutoUpdateCheck(ctx, autoCheck)
+        }
+
+        if (release != null) {
+            if (installable == null) {
+                Button(
+                    onClick = {
+                        val id = Updater.downloadApk(ctx, release)
+                        if (id > 0L) {
+                            downloadId = id
+                            state.checkUpdate(silent = true)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Color(0xFF17130E))
+                ) {
+                    Text(
+                        if (progress > 0f && progress < 1f) "下载中 ${(progress * 100).toInt()}%"
+                        else "下载 ${release.tag}${if (release.sizeText.isNotBlank()) "（${release.sizeText}）" else ""}",
+                        fontSize = 13.sp
+                    )
+                }
+            } else {
+                Button(
+                    onClick = { Updater.install(ctx, installable!!) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Color(0xFF17130E))
+                ) { Text("安装 ${release.tag}", fontSize = 13.sp) }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(6.dp))
+    Text(
+        text = when {
+            state.updateNote.isNotBlank() -> state.updateNote
+            release != null -> "发现新版本 ${release.tag}"
+            else -> "直接从 GitHub Releases 取新版；没有应用市场也能收到更新。"
+        },
+        color = if (release != null) Gold else TextDim,
+        fontSize = 12.sp
+    )
+    if (release != null && release.notes.isNotBlank()) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            release.notes,
+            color = TextDim,
+            fontSize = 11.sp,
+            maxLines = 5,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
