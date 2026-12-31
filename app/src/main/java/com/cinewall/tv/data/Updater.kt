@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit
  */
 object Updater {
 
+    private const val REPO = "https://github.com/zt1115798334/CineWall"
     private const val API = "https://api.github.com/repos/zt1115798334/CineWall/releases/latest"
 
     private val client by lazy {
@@ -74,7 +75,9 @@ object Updater {
             .header("User-Agent", "CineWall/${BuildConfig.VERSION_NAME}")
             .build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
+            // 403 = 这个出口 IP 把 GitHub API 的匿名额度用光了（很常见），
+            // 换「网页重定向」那条路照样能拿到版本号，不必让用户等一小时。
+            if (!response.isSuccessful) return latestByRedirect()
             val body = response.body?.string().orEmpty()
             if (body.isBlank()) return null
             val json = JSONObject(body)
@@ -105,6 +108,30 @@ object Updater {
                 apkUrl = apkUrl,
                 sizeText = size,
                 notes = notes
+            )
+        }
+    }
+
+    /**
+     * 兜底：`/releases/latest` 的 302 会直接指向最新 tag，这一路不消耗 API 配额。
+     * 安装包路径按发布约定推算（`CineWall-<版本>.apk`），所以发布时 asset 必须用这个名字。
+     */
+    private fun latestByRedirect(): Release? {
+        val bare = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
+        val request = Request.Builder().url("$REPO/releases/latest").build()
+        bare.newCall(request).execute().use { response ->
+            val location = response.header("Location").orEmpty()
+            if (!location.contains("/tag/")) return null
+            val tag = location.substringAfterLast('/').trim()
+            if (tag.isBlank()) return null
+            if (codeOf(tag) <= currentCode()) return null
+            val plain = tag.removePrefix("v")
+            return Release(
+                tag = plain,
+                pageUrl = "$REPO/releases/tag/$tag",
+                apkUrl = "$REPO/releases/download/$tag/CineWall-$plain.apk",
+                sizeText = "",
+                notes = ""
             )
         }
     }

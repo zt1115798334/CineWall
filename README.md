@@ -219,3 +219,14 @@ sp_fbtest  ↩ spider 不可用，ext 直连可用（20 条 · http://api.ffzyap
 [sp_fbtest] 首页 ✗ 23ms｜IOException(HTTP 404)
 [sp_fbtest] ext 直连兜底成功 ... → 20 条
 ```
+
+## 发布新版（维护者）
+
+应用内更新直接读 GitHub Releases 的 `latest`：
+
+1. 改 `app/build.gradle.kts` 的 `versionCode`（+1）与 `versionName`（`X.Y.Z`）。
+2. `./gradlew assembleRelease`，release 包自动用 `local.properties` 里的 keystore 签名。
+3. 在 GitHub 建 release，**tag 必须是 `vX.Y.Z`**，**asset 名字必须是 `CineWall-X.Y.Z.apk`**
+   （API 被限流时会走 `/releases/latest` 的 302 兜底，那条路靠这个命名推算下载地址）。
+4. 已装的旧版本在设置页「检查更新」即可看到新版并直接下载安装。
+
