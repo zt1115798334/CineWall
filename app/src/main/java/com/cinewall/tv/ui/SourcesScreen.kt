@@ -272,7 +272,7 @@ fun SourcesScreen(state: AppState) {
  * 采集源喜欢把「没有信息」写成 `评分：0`，这行字对用户没有任何意义，
  * 还会让人以为这部片真的 0 分。只丢掉这种纯占位值，其它备注（更新至第 8 集等）原样保留。
  */
-private fun cleanRemarks(raw: String): String {
+internal fun cleanRemarks(raw: String): String {
     val t = raw.trim()
     if (t.isEmpty()) return ""
     if (t.matches(Regex("""评分\s*[:：]?\s*0+(\.0+)?"""))) return ""

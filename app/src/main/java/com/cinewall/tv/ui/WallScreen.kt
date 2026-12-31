@@ -375,8 +375,11 @@ private fun normName(s: String): String =
 private fun flattenRows(rows: List<WallRow>): List<Pair<TvSite, Vod>> {
     val index = HashMap<String, Int>()
     val out = ArrayList<Pair<TvSite, Vod>>()
-    rows.forEach { row ->
-        if (row.aggregate) return@forEach
+    // publishWall 交付给界面的其实只有「聚合行切成的多屏」（每段 aggregate=true），
+    // 站点原行留在 wallSources 里。所以这里不能把 aggregate 行排除掉：
+    // 非聚合行优先，没有就退回聚合行——否则整面墙会被判成空。
+    val source = rows.filter { !it.aggregate }.ifEmpty { rows }
+    source.forEach { row ->
         row.items.forEach { vod ->
             val key = normName(vod.name).ifEmpty { vod.id }
             val at = index[key]

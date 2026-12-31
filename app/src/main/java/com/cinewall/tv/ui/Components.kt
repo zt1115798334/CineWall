@@ -87,9 +87,11 @@ fun PosterCard(
                         .padding(horizontal = 5.dp, vertical = 2.dp)
                 )
             }
-            if (vod.remarks.isNotBlank()) {
+            // 「评分：0」是采集源的占位值，摆在墙上只会让人以为这部片真 0 分
+            val badge = cleanRemarks(vod.remarks)
+            if (badge.isNotBlank()) {
                 Text(
-                    text = vod.remarks,
+                    text = badge,
                     color = Color.White,
                     fontSize = 11.sp,
                     maxLines = 1,
