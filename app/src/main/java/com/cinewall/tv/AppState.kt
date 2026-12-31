@@ -26,6 +26,8 @@ import com.cinewall.tv.data.ParseApi
 import com.cinewall.tv.data.PlayerSession
 import com.cinewall.tv.data.PlayLine
 import com.cinewall.tv.data.PlayParser
+import com.cinewall.tv.data.PosterFiller
+import com.cinewall.tv.data.PosterStore
 import com.cinewall.tv.data.SessionSite
 import com.cinewall.tv.data.SessionSource
 import com.cinewall.tv.data.SearchLoader
@@ -41,6 +43,7 @@ import com.cinewall.tv.data.WallLoader
 import com.cinewall.tv.data.WallRow
 import com.cinewall.tv.data.withProxy
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -61,6 +64,9 @@ private val SPIDER_SKIP = setOf("Wexconfig", "MyPan")
 
 /** 首页聚合行最多摆多少部片（跨源去重后的容量，远超单源一屏的量）。 */
 private const val AGG_LIMIT = 600
+
+/** 后台补图最多跑几轮：每轮 60 部，三轮足够把首屏到中段的黑格子填掉。 */
+private const val POSTER_ROUNDS_MAX = 3
 
 /** 聚合墙每一行摆几张卡：再多就只剩横向滑，看不出「一面墙」。 */
 private const val WALL_ROW_SIZE = 12
@@ -123,10 +129,15 @@ class AppState(private val context: Context) {
     private val wallLoader = WallLoader(cms)
     private val searchLoader = SearchLoader(cms)
     private val serverWall = ServerWall(cms)
+    /** 后台补图的单例任务：同一时刻只跑一轮，避免翻页时叠出好几轮搜索。 */
+    private var posterJob: Job? = null
+    private var posterRounds = 0
 
     init {
         // type 3 的 spider 运行时需要 Application 上下文（加固包就是靠它落盘并 load 自己的 .so）
         SpiderRuntime.attach(context)
+        // 海报补全的账本要能同步读（渲染墙时就要查），放 init 里一次性挂上
+        PosterStore.attach(context)
     }
 
     var screen by mutableStateOf<Screen>(Screen.Wall)
@@ -681,6 +692,7 @@ class AppState(private val context: Context) {
         wallPage = 1
         wallCanMore = true
         wallLoadingMore = false
+        posterRounds = 0
         parses = decodeParses(Store.parsesJson(context))
         profiles = Store.profiles(context)
         if (Store.autoUpdateCheck(context)) checkUpdate(silent = true)
@@ -998,12 +1010,53 @@ class AppState(private val context: Context) {
         // 续屏的 title 置空（标题只挂在第一屏），但每段必须带 uid：
         // 只靠 site.key/title 拼 Lazy key，多屏之间必然重复并抛
         // "Key ... was already used"（真机 68 部即触发崩溃）。
-        return agg.items.chunked(WALL_ROW_SIZE).mapIndexed { index, items ->
+        val rows = agg.items.chunked(WALL_ROW_SIZE).mapIndexed { index, items ->
             agg.copy(
                 title = if (index == 0) agg.title else "",
                 uid = "${agg.site.key}#$index",
                 items = items
             )
+        }.withStoredPosters()
+        schedulePosterFill()
+        return rows
+    }
+
+    /** 把 [PosterStore] 里已经补到的封面贴回卡片：冷启动进墙就直接有图，不用再等一轮搜索。 */
+    private fun List<WallRow>.withStoredPosters(): List<WallRow> = map { row ->
+        row.copy(items = row.items.map { vod ->
+            if (vod.pic.isNotBlank()) vod
+            else PosterStore.get(Aggregator.nameKey(vod.name)).takeIf { it.isNotBlank() }
+                ?.let { vod.copy(pic = it) } ?: vod
+        })
+    }
+
+    /**
+     * 后台补图：墙上还有没封面的卡，就拿片名回各站搜一遍（[PosterFiller]）。
+     * 补到几张就重发一次墙，用户是看着图一张张"长出来"，而不是等一个转圈等到放弃。
+     */
+    private fun schedulePosterFill() {
+        if (posterRounds >= POSTER_ROUNDS_MAX) return
+        if (posterJob?.isActive == true) return
+        val missing = wallSources.flatMap { it.items }.filter { it.pic.isBlank() }
+        if (missing.isEmpty()) return
+        // 搜索要挑「本来就带图」的站去搜：覆盖率低的站连自己列表都没图，拿它搜等于原地打转
+        val pool = wallSources
+            .map { row ->
+                val total = row.items.size.coerceAtLeast(1)
+                row.site to (row.items.count { it.pic.isNotBlank() }.toDouble() / total)
+            }
+            .sortedByDescending { it.second }
+            .map { it.first }
+        posterRounds++
+        posterJob = scope.launch {
+            val added = runCatching { withContext(Dispatchers.IO) { PosterFiller.fill(cms, missing, pool) } }
+                .getOrDefault(0)
+            if (added > 0 && wallSources.isNotEmpty()) {
+                rows = publishWall(wallSources)
+                withContext(Dispatchers.IO) { runCatching { WallCache.save(context, wallSources) } }
+            }
+            // 一轮补完还缺，就再来一轮（[POSTER_ROUNDS_MAX] 轮兜住：补图是锦上添花，不能变成后台常驻下载器）
+            if (added > 0) schedulePosterFill()
         }
     }
 
