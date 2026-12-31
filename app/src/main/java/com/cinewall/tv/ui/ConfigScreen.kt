@@ -53,6 +53,7 @@ fun ConfigScreen(state: AppState) {
     var decodeMode by remember { mutableStateOf(Store.decodeMode(localCtx)) }
     var subtitleUrl by remember { mutableStateOf(Store.subtitleUrl(localCtx)) }
     var liveUrl by remember { mutableStateOf(Store.liveUrl(localCtx)) }
+    var epgUrl by remember { mutableStateOf(Store.epgUrl(localCtx)) }
     var alistToken by remember { mutableStateOf(Store.alistToken(localCtx)) }
     var webdavUrl by remember { mutableStateOf(Store.webdavUrl(localCtx)) }
     var webdavUser by remember { mutableStateOf(Store.webdavUser(localCtx)) }
@@ -286,6 +287,22 @@ fun ConfigScreen(state: AppState) {
                 )
             )
             TextField(
+                value = epgUrl,
+                onValueChange = { epgUrl = it },
+                singleLine = true,
+                label = { Text("节目表 epg.xml（可选）") },
+                modifier = Modifier.weight(1f),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+            TextField(
                 value = liveUrl,
                 onValueChange = { liveUrl = it },
                 singleLine = true,
@@ -308,6 +325,7 @@ fun ConfigScreen(state: AppState) {
                 onClick = {
                     Store.saveSubtitleUrl(localCtx, subtitleUrl)
                     Store.saveLiveUrl(localCtx, liveUrl)
+                    Store.saveEpgUrl(localCtx, epgUrl)
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
             ) { Text("保存播放设置", fontSize = 13.sp) }

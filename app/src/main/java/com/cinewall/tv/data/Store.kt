@@ -20,6 +20,8 @@ object Store {
     private const val KEY_WEBDAV_USER = "webdav_user"
     private const val KEY_WEBDAV_PASS = "webdav_pass"
     private const val KEY_ALIST_TOKEN = "alist_token"
+    private const val KEY_EPG = "epg_url"
+    private const val KEY_LIVE_FAV = "live_fav"
 
     private fun sp(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -91,6 +93,31 @@ object Store {
 
     fun saveLiveUrl(context: Context, value: String) {
         sp(context).edit().putString(KEY_LIVE, value.trim()).apply()
+    }
+
+    /** 节目表（XMLTV / epg.xml）：很多直播源都配套一个，填了就能显示「正在播」。 */
+    fun epgUrl(context: Context): String = sp(context).getString(KEY_EPG, "").orEmpty()
+
+    fun saveEpgUrl(context: Context, value: String) {
+        sp(context).edit().putString(KEY_EPG, value.trim()).apply()
+    }
+
+    /** 收藏的直播频道（存地址，频道改名也不丢）。 */
+    fun liveFavorites(context: Context): Set<String> {
+        val parsed = runCatching { org.json.JSONArray(sp(context).getString(KEY_LIVE_FAV, "[]")) }.getOrNull()
+            ?: return emptySet()
+        val out = mutableSetOf<String>()
+        for (i in 0 until parsed.length()) {
+            val url = parsed.optString(i).trim()
+            if (url.isNotEmpty()) out += url
+        }
+        return out
+    }
+
+    fun saveLiveFavorites(context: Context, urls: Set<String>) {
+        val arr = org.json.JSONArray()
+        urls.forEach { arr.put(it) }
+        sp(context).edit().putString(KEY_LIVE_FAV, arr.toString()).apply()
     }
 
     /** WebDAV 服务器（含协议头和端口），账号密码走 Basic Auth。 */
