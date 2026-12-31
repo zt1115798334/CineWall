@@ -24,10 +24,24 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 object PosterFiller {
 
-    private const val MAX_ITEMS = 60
-    private const val CONCURRENCY = 6
+    private const val MAX_ITEMS = 120
+    private const val CONCURRENCY = 8
     private const val PER_SEARCH_MS = 7_000L
-    private const val SITES_PER_ITEM = 2
+    private const val SITES_PER_ITEM = 3
+
+    /** 站内全都空手时的外部兜底：豆瓣的联想接口，TVBox 圈里最常用的免费图源。 */
+    private const val DOUBAN_SUGGEST = "https://movie.douban.com/j/subject_suggest?q="
+    private const val UA_CHROME =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Chrome/120.0.0.0 Safari/537.36"
+
+    private val doubanHttp by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
 
     /** "搜过没图"的记录多久之后允许再搜一次：太短会每轮回搜同一批空手片，太长等于永久拉黑。 */
     private const val MISS_RETRY_MS = 7L * 24 * 3600 * 1000
@@ -85,6 +99,12 @@ object PosterFiller {
             if (detail != null && detail.pic.isNotBlank()) return detail.pic
         }
         val name = vod.name
+        // 豆瓣先试：那批「全站都不带图」的新剧只有它有，而且比逐站搜索快得多
+        val db = douban(name)
+        if (db.isNotBlank()) {
+            android.util.Log.d("CineWallPoster", "豆瓣命中 $name")
+            return db
+        }
         for (site in sites.take(SITES_PER_ITEM)) {
             val page = withTimeoutOrNull(PER_SEARCH_MS) {
                 runCatching { cms.search(site, name, 1) }.getOrNull()
@@ -94,6 +114,42 @@ object PosterFiller {
             }
             if (hit != null) return hit.pic
         }
+        android.util.Log.d("CineWallPoster", "无图 $name（站内+豆瓣都没找到）")
         return ""
     }
+
+    /**
+     * 外部兜底：豆瓣联想接口。
+     *
+     * 只为了那批「全站都不带图、站内搜索也空手」的新剧（`云初令` `欢迎来龙餐馆` 这类），
+     * 它们是墙上仅剩的黑格子。命中条件仍然是「片名确实一样」，宁可留黑格也不贴错片。
+     * 接口不通就返回空，由调用方记 miss，绝不拖慢整轮补图。
+     */
+    private suspend fun douban(name: String): String = withTimeoutOrNull(PER_SEARCH_MS) {
+        val q = java.net.URLEncoder.encode(name, "UTF-8")
+        val req = okhttp3.Request.Builder()
+            .url(DOUBAN_SUGGEST + q)
+            .header("User-Agent", UA_CHROME)
+            .header("Referer", PosterUrl.DEFAULT_REFERER)
+            .build()
+        val body = runCatching {
+            doubanHttp.newCall(req).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+        }.getOrNull() ?: run {
+            android.util.Log.w("CineWallPoster", "豆瓣请求失败 $name")
+            return@withTimeoutOrNull ""
+        }
+        val arr = runCatching { org.json.JSONArray(body) }.getOrNull() ?: return@withTimeoutOrNull ""
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val title = o.optString("title")
+            val pic = o.optString("img")
+            if (pic.isBlank()) continue
+            // doubanio 防盗链只认 movie.douban.com 这个 Referer，把要求写进地址后缀，
+            // 交给 PosterUrl 拆成请求头（这也是 TVBox 图床的通用写法）
+            if (Aggregator.sameFilm(title, name)) {
+                return@withTimeoutOrNull "$pic@Referer=https://movie.douban.com/"
+            }
+        }
+        ""
+    }.let { it ?: "" }
 }
