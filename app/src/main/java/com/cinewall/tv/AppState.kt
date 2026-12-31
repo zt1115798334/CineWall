@@ -43,8 +43,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** 影视墙里最多铺几个 spider 站点：一个接口常有 99 个站，全铺会拖死电视。 */
 private const val SPIDER_WALL_MAX = 16
@@ -88,6 +90,12 @@ sealed interface Screen {
  * 所以离开列表页时记住「哪一行的哪一张卡」，回来时把它还回去。
  */
 data class FocusTarget(val tag: String, val rowKey: String = "", val itemKey: String = "")
+
+/**
+ * 来源页每行的「线路数 / 集数 / 画质」摘要。
+ * 目的很直接：不点进去也知道哪个源有 4K、哪个源只有 1 条线路。
+ */
+data class SourceDigest(val lines: Int, val episodes: Int, val quality: String)
 
 /** 焦点登记的屏幕标签（sealed 子对象没有 `name`，这里显式给一个稳定字符串）。 */
 val Screen.tag: String
@@ -268,6 +276,21 @@ class AppState(private val context: Context) {
     var aggNote by mutableStateOf("")
         private set
 
+    /** 各源的线路摘要（key = 站点 key）：来源页每行长出来的第二行信息。 */
+    var sourceDigests by mutableStateOf<Map<String, SourceDigest>>(emptyMap())
+        private set
+
+    /** 探测时顺手拿到的详情：选源直接复用，少一次请求。 */
+    private val detailCache = mutableMapOf<String, Vod>()
+
+    // --------------------------------------------------------- 详情页「相关推荐」
+
+    var related by mutableStateOf<List<Vod>>(emptyList())
+        private set
+
+    var relatedNote by mutableStateOf("")
+        private set
+
     private var aggOrigin: Screen = Screen.Wall
 
     /**
@@ -305,6 +328,8 @@ class AppState(private val context: Context) {
             "正在全部站点里找这部片…"
         }
         screen = Screen.Sources
+        sourceDigests = emptyMap()
+        probeSources(aggSources, startDelay = 2_500L)
 
         // 详情区的简介/主演不在这里补：墙上那条的 id 是别的站的货架 id，
         // 拿它问各站 detail 只会回空壳。等下面搜索补源拿到各站**自己的 id** 之后再补。
@@ -338,6 +363,7 @@ class AppState(private val context: Context) {
                 1 -> "只在「${site.name}」找到这部片"
                 else -> "在 ${aggSources.size} 个站点找到这部片"
             }
+            probeSources(aggSources)
 
             // 详情区补全：拿命中项（真实 id）并发问各站 detail，谁先带回简介/主演就用谁。
             // 页面已经开着，信息是「长出来」的，不会卡着不让看。
@@ -356,6 +382,55 @@ class AppState(private val context: Context) {
                     break
                 }
             }
+        }
+    }
+
+    /**
+     * 探测各源的线路情况：来源页一行一个源，用户在选之前就该知道
+     * 「这个源 3 条线路 / 40 集 / 4K」还是「只有 1 条线路」。
+     *
+     * 并发 4 个、单站 9 秒超时、失败静默——探路永远是加分项，不能把来源页拖死。
+     * 拿到的详情顺手进 [detailCache]，选源时就不用再请求一次。
+     */
+    private fun probeSources(list: List<SourcedVod>, startDelay: Long = 0L) {
+        val targets = list.filter { "${it.site.key}|${it.vod.id}" !in sourceDigests }.take(8)
+        if (targets.isEmpty()) return
+        scope.launch {
+            // 首批探测让开「全网搜同名」那波请求：探路只是加分项，不能跟主搜索抢连接
+            if (startDelay > 0) kotlinx.coroutines.delay(startDelay)
+            targets.chunked(4).forEach { batch ->
+                val results = batch.map { item ->
+                    async(Dispatchers.IO) {
+                        val key = "${item.site.key}|${item.vod.id}"
+                        val detail = withTimeoutOrNull(9_000L) {
+                            runCatching { cms.detail(item.site, item.vod.id) }.getOrNull()
+                        }
+                        if (detail == null || detail.playUrl.isBlank()) return@async key to null
+                        detailCache[key] = detail
+                        val lines = PlayParser.lines(detail, item.site.api)
+                        key to SourceDigest(
+                            lines = lines.size,
+                            episodes = lines.maxOfOrNull { it.episodes.size } ?: 0,
+                            quality = qualityOf(lines.map { it.name })
+                        )
+                    }
+                }.awaitAll()
+                val fresh = results.filter { it.second != null }
+                if (fresh.isNotEmpty()) {
+                    sourceDigests = sourceDigests + fresh.associate { it.first to it.second!! }
+                }
+            }
+        }
+    }
+
+    /** 从线路名里认画质：采集源几乎都把 4K/1080/蓝光 写在线路名上。 */
+    private fun qualityOf(lineNames: List<String>): String {
+        val text = lineNames.joinToString(" ").lowercase()
+        return when {
+            text.contains("4k") || text.contains("2160") -> "4K"
+            text.contains("1080") || text.contains("蓝光") || text.contains("原画") || text.contains("高清") -> "1080P"
+            text.contains("720") -> "720P"
+            else -> ""
         }
     }
 
@@ -387,13 +462,15 @@ class AppState(private val context: Context) {
         current = item.vod
         currentSite = item.site
         screen = Screen.Detail
+        loadRelated(item.vod, item.site)
         if (item.vod.playUrl.isNotBlank()) {
             detailLoading = false
             return
         }
         scope.launch {
             detailLoading = true
-            var detail = runCatching { cms.detail(item.site, item.vod.id) }.getOrNull()
+            var detail = detailCache["${item.site.key}|${item.vod.id}"]
+                ?: runCatching { cms.detail(item.site, item.vod.id) }.getOrNull()
             // 墙上那条 id 是「首页货架的 id」，个别站的详情接口不认它（返回空线路）。
             // 这时用片名在该站搜一次，拿它自己的 id 再取详情 —— 否则用户看到的就是
             // 「该条目没有可用播放线路」，明明这个源是有货的。
@@ -770,12 +847,50 @@ class AppState(private val context: Context) {
         return TvSite(key = "mediafusion", name = "MediaFusion 增强", api = "$base/api/v1/tvbox/vod", type = 1)
     }
 
+    /**
+     * 详情页「相关推荐」。
+     *
+     * 先用影视墙上同类型的片顶上（0 请求、立刻有内容），再拿该站的分类页补一版更好的：
+     * 分类表里有 typeName → typeId 的映射（`siteClasses`），所以能直接请求同类型第一页。
+     * 拿不到就保持本地那版，绝不为了「推荐」把详情页卡住。
+     */
+    fun loadRelated(vod: Vod, site: TvSite) {
+        related = emptyList()
+        relatedNote = ""
+        val typeName = vod.typeName.trim()
+        val local = wallSources
+            .flatMap { row -> row.items.map { it } }
+            .filter { it.id != vod.id && typeName.isNotBlank() && it.typeName == typeName }
+            .distinctBy { it.name }
+            .take(18)
+        related = local
+        if (typeName.isBlank()) return
+        val typeId = siteClasses[site.key].orEmpty()
+            .firstOrNull { it.typeName == typeName }?.typeId
+        if (typeId.isNullOrBlank()) return
+        scope.launch {
+            val page = withTimeoutOrNull(10_000L) {
+                runCatching { cms.category(site, typeId, 1) }.getOrNull()
+            }
+            val list = page?.list.orEmpty()
+                .filter { it.id != vod.id && !Aggregator.sameFilm(it.name, vod.name) }
+                .take(18)
+            if (list.isNotEmpty()) {
+                related = list.withProxy(imgProxy)
+                relatedNote = "「$typeName」同类 · 来自 ${site.name}"
+            }
+        }
+    }
+
     fun openDetail(vod: Vod, site: TvSite, rowKey: String = "", origin: Screen = screen) {
         rememberFocus(origin.tag, rowKey, "${site.key}|${vod.id}")
-        detailOrigin = origin
+        // 从详情页的「相关推荐」再进详情时不要覆盖回退目标：
+        // 否则 detailOrigin 会变成 Detail 自己，按返回就在详情页里打转，永远回不到列表。
+        detailOrigin = if (origin == Screen.Detail) detailOrigin else origin
         current = vod
         currentSite = site
         screen = Screen.Detail
+        loadRelated(vod, site)
         if (vod.playUrl.isNotBlank()) return
         scope.launch {
             detailLoading = true

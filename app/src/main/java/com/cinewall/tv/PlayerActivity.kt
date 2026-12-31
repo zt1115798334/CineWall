@@ -122,6 +122,10 @@ class PlayerActivity : ComponentActivity() {
     /** 最后一次按键/触摸时间：控制层靠它实现「6 秒无操作自动收起」。 */
     private var lastInteract = System.currentTimeMillis()
     private val speedState = mutableFloatStateOf(1f)
+
+    /** 长按确认键的临时 2 倍速状态，松手要还原成 [speedBeforeHold]。 */
+    private var speedHolding = false
+    private var speedBeforeHold = 1f
     /** 顶部 HUD：当前视频分辨率（ExoPlayer 拿到的 Format），空串表示还没拿到。 */
     private val videoSize = mutableStateOf("")
     /** 带宽估计（bps）：ExoPlayer 的 BandwidthMeter 给的滑动估计值，用来判断卡是不是网的问题。 */
@@ -598,26 +602,96 @@ class PlayerActivity : ComponentActivity() {
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN) lastInteract = System.currentTimeMillis()
-        if (event.action == KeyEvent.ACTION_DOWN &&
-            !showControls.value && sheet.value == null && player != null
-        ) {
+        val exo = player
+
+        // 菜单键：任何时候都能直接开到选集（电视遥控器上没有「选集」，只有 MENU 最顺手）
+        if (event.keyCode == KeyEvent.KEYCODE_MENU && exo != null) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                lastInteract = System.currentTimeMillis()
+                showControls.value = true
+                sheet.value = "选集"
+            }
+            return true
+        }
+
+        if (exo != null && !showControls.value && sheet.value == null) {
             when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_LEFT -> { nudge(-10); return true }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> { nudge(10); return true }
-                KeyEvent.KEYCODE_DPAD_UP -> { changeVolume(1); return true }
-                KeyEvent.KEYCODE_DPAD_DOWN -> { changeVolume(-1); return true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) nudge(-10)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) nudge(10)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) changeVolume(1)
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) changeVolume(-1)
+                    return true
+                }
+                // 确认键：短按播放/暂停，长按 2 倍速（松手恢复）——一个键两件事，遥控器够用
                 KeyEvent.KEYCODE_DPAD_CENTER,
                 KeyEvent.KEYCODE_ENTER,
-                KeyEvent.KEYCODE_NUMPAD_ENTER,
-                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                    val exo = player ?: return true
-                    if (exo.isPlaying) exo.pause() else exo.play()
-                    flashHint(if (exo.isPlaying) "播放" else "暂停")
+                KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                    when {
+                        event.action == KeyEvent.ACTION_DOWN && event.repeatCount >= 1 -> startSpeedHold()
+                        event.action == KeyEvent.ACTION_UP ->
+                            if (speedHolding) stopSpeedHold() else togglePlayPause()
+                    }
                     return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                    if (event.action == KeyEvent.ACTION_DOWN) togglePlayPause()
+                    return true
+                }
+                else -> {
+                    // 数字键 0-9 直接跳百分比：0 从头，1-9 跳到 10%~90%
+                    if (event.action == KeyEvent.ACTION_DOWN &&
+                        event.keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9
+                    ) {
+                        seekPercent((event.keyCode - KeyEvent.KEYCODE_0) * 10)
+                        return true
+                    }
                 }
             }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    private fun togglePlayPause() {
+        val exo = player ?: return
+        if (exo.isPlaying) exo.pause() else exo.play()
+        flashHint(if (exo.isPlaying) "播放" else "暂停")
+    }
+
+    /** 长按确认键期间 2 倍速，松手回到原来的倍速（用户自己选的倍速不会被改掉）。 */
+    private fun startSpeedHold() {
+        val exo = player ?: return
+        if (speedHolding) return
+        speedHolding = true
+        speedBeforeHold = speedState.floatValue
+        exo.setPlaybackSpeed(2f)
+        flashHint("2× 速播 · 松手恢复")
+    }
+
+    private fun stopSpeedHold() {
+        speedHolding = false
+        player?.setPlaybackSpeed(speedBeforeHold)
+        flashHint("恢复 ${trimSpeed(speedBeforeHold)}×")
+    }
+
+    /** 数字键跳百分比：0 = 从头，1~9 = 10%~90%。 */
+    private fun seekPercent(pct: Int) {
+        val exo = player ?: return
+        val duration = exo.duration
+        if (duration <= 0L) return
+        val target = duration * pct / 100
+        exo.seekTo(target)
+        posMs.longValue = target
+        flashHint(if (pct == 0) "回到开头" else "跳到 $pct% · " + clock(target))
     }
 
     /** 快进/快退：夹在 0 与总时长之间，播完的片按右键不会跳成「已结束」。 */
@@ -716,6 +790,11 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onPause() {
         persistProgress()
+        // 长按 2 倍速时被切走（来电/返回），必须还原，否则回来还是 2 倍速
+        if (speedHolding) {
+            speedHolding = false
+            player?.setPlaybackSpeed(speedBeforeHold)
+        }
         super.onPause()
         player?.pause()
     }

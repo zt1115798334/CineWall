@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -361,6 +362,34 @@ fun DetailScreen(state: AppState) {
                             } else Modifier
                         ) {
                             state.play(vod, site, selectedLine, lines.indexOf(selectedLine), episode, index)
+                        }
+                    }
+                }
+            }
+
+            // ------------------------------------------------------------ 相关推荐
+            // 看完一部能接着点，不必回墙上翻。先给「墙上同类型」的本地候选，
+            // 该站分类页回来后再替换成更好的那一版（文案会说明来源）。
+            val relatedList = state.related
+            if (relatedList.isNotEmpty()) {
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    text = state.relatedNote.ifBlank { "同类型推荐" },
+                    color = TextMain,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(8.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(relatedList) { item ->
+                        PosterCard(
+                            vod = item,
+                            width = if (Ui.compact) 84.dp else 112.dp
+                        ) {
+                            state.openDetail(item, site, origin = Screen.Detail)
                         }
                     }
                 }

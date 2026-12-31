@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.cinewall.tv.AppState
 import com.cinewall.tv.Screen
+import com.cinewall.tv.SourceDigest
 import com.cinewall.tv.data.SourcedVod
 
 /**
@@ -250,6 +251,7 @@ fun SourcesScreen(state: AppState) {
                     SourceRow(
                         item = item,
                         index = index,
+                        digest = state.sourceDigests[item.site.key],
                         modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier
                     ) { state.chooseSource(item) }
                 }
@@ -287,6 +289,7 @@ private fun cleanRemarks(raw: String): String {
 private fun SourceRow(
     item: SourcedVod,
     index: Int,
+    digest: SourceDigest? = null,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -348,6 +351,32 @@ private fun SourceRow(
                     )
                     .padding(horizontal = 4.dp, vertical = 1.dp)
             )
+        }
+        // 探路结果：3 线路 · 40 集 · 4K。探测不到就不显示，不占位
+        if (digest != null) {
+            val text = buildString {
+                if (digest.lines > 0) append("${digest.lines} 线路")
+                if (digest.episodes > 1) {
+                    if (isNotEmpty()) append(" · ")
+                    append("${digest.episodes} 集")
+                }
+                if (digest.quality.isNotBlank()) {
+                    if (isNotEmpty()) append(" · ")
+                    append(digest.quality)
+                }
+            }
+            if (text.isNotBlank()) {
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = text,
+                    color = if (digest.quality.isNotBlank()) Gold.copy(alpha = 0.92f) else TextDim,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    // 手机横屏够窄了：这一列限宽，别把站点名挤成两个字
+                    modifier = Modifier.widthIn(max = 112.dp)
+                )
+            }
         }
         if (sub.isNotBlank()) {
             Spacer(Modifier.width(10.dp))
