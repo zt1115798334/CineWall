@@ -105,6 +105,7 @@ fun SourcesScreen(state: AppState) {
         // 比详情页再淡一点（这页信息量更大、停留时间更长）。
         CinematicBackdrop(
             model = backdropModel,
+            name = vod.name,
             posterMode = posterMode,
             // 手机横屏（紧凑档）高度只有 360dp，右侧再立一张海报卡会把正文全压住
             showPosterCard = !Ui.compact,

@@ -49,6 +49,8 @@ import coil.compose.rememberAsyncImagePainter
 @Composable
 fun CinematicBackdrop(
     model: Any?,
+    /** 海报加载不出来时用的片名首字，卡片不会空成一块黑板 */
+    name: String = "",
     modifier: Modifier = Modifier,
     posterMode: Boolean = false,
     /** 海报模式下是否真在右侧立那张卡；手机横屏高度不够，立卡会压住正文，由调用方关掉 */
@@ -86,7 +88,13 @@ fun CinematicBackdrop(
 
         if (posterMode) {
             if (showPosterCard) {
-                PosterHero(model = model, zoom = zoom, translationY = translationY, alpha = alpha)
+                PosterHero(
+                    model = model,
+                    name = name,
+                    zoom = zoom,
+                    translationY = translationY,
+                    alpha = alpha
+                )
             }
         } else {
             HeroLayer(
@@ -167,6 +175,7 @@ private fun BoxScope.HeroLayer(
 @Composable
 private fun BoxScope.PosterHero(
     model: Any?,
+    name: String,
     zoom: Float,
     translationY: Float,
     alpha: Float
@@ -193,6 +202,8 @@ private fun BoxScope.PosterHero(
                 .clip(RoundedCornerShape(18.dp))
                 .background(Color(0xFF15151B))
         ) {
+            // 先垫首字占位：源站海报 404 时卡片不会空成一块黑板
+            PosterFallback(name = name)
             AsyncImage(
                 model = model,
                 contentDescription = null,
