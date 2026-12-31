@@ -1,91 +1,95 @@
 package com.cinewall.tv.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.compose.rememberAsyncImagePainter
 
 /**
- * 详情页 / 选源页共用的沉浸式背景：**左边糊、右边清楚，中间渐变过渡**。
+ * 影视详情 / 选源页的沉浸式底子，做法照商业流媒体（Netflix、Apple TV+、Disney+）拆成三层：
  *
- * 为什么不一刀切地整屏模糊：整屏糊掉像"信号不好"，画面里的脸也认不出来。
- * 沉浸感靠的是同一张画面——文字那边虚、画面那边实，边界看不出是两块图拼的。
- * Compose 的 `Modifier.blur` 只有一个半径、做不了"左 24dp 右 0dp"，所以靠叠层：
+ * **① 氛围层（ambient）** 同一张图放大 1.18、重度模糊、提饱和，铺满整屏。
+ *   它的作用不是"糊掉画面"，而是把整块屏幕染成这部电影的颜色——左边压字、右边透光，
+ *   页面底色来自海报本身而不是一块死黑，商业app 那种"画面往外渗"的观感就来自这一层。
  *
- * **横版剧照（hero 模式）**
- *  1. 底层整屏模糊，给左侧标题/简介垫背；
- *  2. 上层同一张图不模糊，用 DstIn 横向渐变把它从左往右擦出来。
- *  两层同源、同缩放同位移，接缝像素对齐，看不出拼贴。
+ * **② 主体层（hero / poster）**
+ *   - 有横版剧照：清晰剧照铺满，用横向渐变遮罩从左往右擦出来（左虚右实），
+ *     再叠一道纵向渐隐，让画面上下都融进背景，不出硬边。
+ *   - 只有竖版海报：右侧立一张**带阴影的清晰海报**（Apple TV 电影页的构图），
+ *     左边缘靠阴影与氛围层分开，不做"半张海报铺满 16:9"那种糊墙。
  *
- * **只有竖版海报（poster 模式）**
- *  采集源大多只给 2:3 竖版海报，铺满 16:9 会把海报标题裁成一大块糊墙。所以换构图：
- *  整屏是重模糊的海报当氛围底，右侧按原比例立起一张清晰竖版海报（高度铺满、左缘渐隐）。
- *  左边文字、右边画面，才叫沉浸，而不是"糊墙"。
+ * **③ 遮罩层** 见 [CinematicScrim]：顶部压暗、底部渐入页面底色当"内容纸"，横向只压文字那一侧。
  *
- * @param model 图源
- * @param posterMode true = 用竖版海报构图（没有横版剧照时）
- * @param zoom Ken Burns 缩放；同源两层必须一致，否则接缝错位
- * @param stretchY 纵向额外拉伸（详情页留视差余量用）
- * @param translationY 视差位移
- * @param blurRadius 氛围层模糊半径
- * @param alpha 整层透明度（进场淡入）
- * @param clearFrom 横版模式下从哪开始由糊转清（0~1，相对屏宽）
- * @param clearTo 到这里完全清晰
+ * 三层都跟着同一个 Ken Burns 缩放/视差位移走，所以层次之间不会错位。
  */
 @Composable
 fun CinematicBackdrop(
     model: Any?,
     modifier: Modifier = Modifier,
     posterMode: Boolean = false,
+    /** 海报模式下是否真在右侧立那张卡；手机横屏高度不够，立卡会压住正文，由调用方关掉 */
+    showPosterCard: Boolean = true,
     zoom: Float = 1f,
     stretchY: Float = 1f,
     translationY: Float = 0f,
-    blurRadius: Dp = 18.dp,
+    blurRadius: Dp = 30.dp,
     alpha: Float = 1f,
-    clearFrom: Float = 0.26f,
-    clearTo: Float = 0.78f,
+    /** 主体层从屏宽哪个位置开始由虚转实（0~1） */
+    clearFrom: Float = 0.36f,
+    /** 到这里完全清晰 */
+    clearTo: Float = 0.94f
 ) {
     Box(modifier.fillMaxSize()) {
-        // 氛围底：整屏模糊，左侧文字区的靠山
+        // ① 氛围层
         AsyncImage(
             model = model,
             contentDescription = null,
             contentScale = ContentScale.Crop,
+            // 提饱和 + 压暗：模糊后的色块要"有颜色但不抢戏"
+            colorFilter = ColorFilter.colorMatrix(
+                ColorMatrix().apply { setToSaturation(1.45f) }
+            ),
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = zoom
-                    scaleY = zoom * stretchY
+                    scaleX = zoom * 1.18f
+                    scaleY = zoom * 1.18f * stretchY
                     this.translationY = translationY
-                    this.alpha = alpha * (if (posterMode) 0.72f else 1f)
+                    this.alpha = alpha * 0.85f
                 }
-                .blur(if (posterMode) blurRadius + 10.dp else blurRadius)
+                .blur(blurRadius)
         )
+
         if (posterMode) {
-            PosterHero(
-                model = model,
-                // 海报是"立起来的一张整图"，不能跟着 Ken Burns 缩放：一放大人脸/标题就被裁掉
-                zoom = 1f + (zoom - 1f) * 0.25f,
-                translationY = translationY * 0.35f,
-                alpha = alpha * 0.96f
-            )
+            if (showPosterCard) {
+                PosterHero(model = model, zoom = zoom, translationY = translationY, alpha = alpha)
+            }
         } else {
-            HeroClearLayer(
+            HeroLayer(
                 model = model,
                 zoom = zoom,
                 stretchY = stretchY,
@@ -98,16 +102,16 @@ fun CinematicBackdrop(
     }
 }
 
-/** 横版剧照：清晰原图，用横向渐变从左往右擦出来（左边透出底下的糊图）。 */
+/** 横版剧照：清晰画面**留着**，左半用横向渐变擦掉、上下用纵向渐变融进背景。 */
 @Composable
-private fun BoxScope.HeroClearLayer(
+private fun BoxScope.HeroLayer(
     model: Any?,
     zoom: Float,
     stretchY: Float,
     translationY: Float,
     alpha: Float,
     clearFrom: Float,
-    clearTo: Float,
+    clearTo: Float
 ) {
     AsyncImage(
         model = model,
@@ -121,17 +125,31 @@ private fun BoxScope.HeroClearLayer(
                 this.translationY = translationY
                 this.alpha = alpha
             }
-            // 逼出一个离屏层：DstIn 只作用于本层内容，没有离屏层会把背景一起擦掉
+            // 离屏层：DstIn 只作用于本层，否则会把下层的氛围图一起擦掉
             .graphicsLayer { this.alpha = 0.999f }
             .drawWithContent {
                 drawContent()
+                // 横向：左侧全透明（露出氛围底 + 压字），右侧全实。
+                // 多档过渡，避免 4 档渐变在大屏上出现色带。
                 drawRect(
                     brush = Brush.horizontalGradient(
                         0.00f to Color.Transparent,
-                        clearFrom to Color.Transparent,
-                        (clearFrom + clearTo) / 2f to Color.Black.copy(alpha = 0.55f),
+                        (clearFrom * 0.55f) to Color.Transparent,
+                        clearFrom to Color.Black.copy(alpha = 0.22f),
+                        (clearFrom + clearTo) / 2f to Color.Black.copy(alpha = 0.72f),
                         clearTo to Color.Black,
                         1.00f to Color.Black
+                    ),
+                    blendMode = BlendMode.DstIn
+                )
+                // 纵向：顶部轻薄、底部渐淡，画面不要在屏幕边缘被切成直角
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.00f to Color.Black.copy(alpha = 0.72f),
+                        0.12f to Color.Black,
+                        0.72f to Color.Black,
+                        0.92f to Color.Black.copy(alpha = 0.55f),
+                        1.00f to Color.Black.copy(alpha = 0.12f)
                     ),
                     blendMode = BlendMode.DstIn
                 )
@@ -139,42 +157,131 @@ private fun BoxScope.HeroClearLayer(
     )
 }
 
-/** 竖版海报：右侧按 2:3 原比例立起一张清晰海报，左缘渐隐进模糊的氛围底。 */
+/**
+ * 竖版海报：右侧一张**清晰海报卡**，卡片内部自带上下渐隐。
+ *
+ * 商业流媒体的做法不是把海报硬拉满整屏（那只会把那点分辨率糊平），
+ * 而是让海报以卡片形态"浮"在暗场里：有厚度（投影）、有细高光边、有留白。
+ * 卡里再压一层底部渐隐，卡片就能落进页面底部的暗场，而不是一块硬邦邦的方形图。
+ */
 @Composable
 private fun BoxScope.PosterHero(
     model: Any?,
     zoom: Float,
     translationY: Float,
-    alpha: Float,
+    alpha: Float
 ) {
-    AsyncImage(
-        model = model,
-        contentDescription = null,
-        // 用 Fit：采集源的海报不全是标准 2:3，Crop 会把边缘的人脸/片名裁掉
-        contentScale = ContentScale.Fit,
-        modifier = Modifier
+    Box(
+        Modifier
             .align(Alignment.CenterEnd)
             .fillMaxHeight()
-            .aspectRatio(2f / 3f)
-            .padding(horizontal = 1.dp)
-            .graphicsLayer {
-                scaleX = zoom
-                scaleY = zoom
-                this.translationY = translationY
-                this.alpha = alpha
-            }
-            .graphicsLayer { this.alpha = 0.999f }
-            .drawWithContent {
-                drawContent()
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        0.00f to Color.Transparent,
+            .padding(top = 40.dp, bottom = 40.dp, end = 64.dp)
+    ) {
+        Box(
+            Modifier
+                .fillMaxHeight(0.80f)
+                .aspectRatio(2f / 3f)
+                .align(Alignment.Center)
+                .graphicsLayer {
+                    // 海报自己不做大幅缩放，否则人脸会被画框裁掉
+                    scaleX = 1f + (zoom - 1f) * 0.25f
+                    scaleY = 1f + (zoom - 1f) * 0.25f
+                    this.translationY = translationY * 0.35f
+                    this.alpha = alpha
+                }
+                .shadow(44.dp, RoundedCornerShape(18.dp), clip = false)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF15151B))
+        ) {
+            AsyncImage(
+                model = model,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            // 卡内渐隐：底部融进暗场，顶部给状态栏留气口
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0.00f to Color.Black.copy(alpha = 0.22f),
                         0.16f to Color.Transparent,
-                        0.46f to Color.Black,
-                        1.00f to Color.Black
-                    ),
-                    blendMode = BlendMode.DstIn
+                        0.62f to Color.Transparent,
+                        0.88f to Color.Black.copy(alpha = 0.55f),
+                        1.00f to Color.Black.copy(alpha = 0.86f)
+                    )
                 )
-            }
-    )
+            )
+            // 细高光描边：和暗背景之间留一道边，卡片才有"玻璃压边"的质感
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(18.dp))
+            )
+        }
+    }
+}
+
+
+/**
+ * 判定这一页该用「横版剧照」还是「竖版海报」构图。
+ *
+ * 光比较 `backdrop != pic` 不够：采集源很爱把同一张竖版海报同时填进两个字段，
+ * 只是换个地址（甚至换个 CDN 参数），铺成 16:9 就成了一堵糊墙。
+ * 所以直接量这张图本身有多宽——窄于 1.55 一律按海报构图。
+ *
+ * @param hint 上游已知"没有横版剧照"时直接给 true
+ */
+@Composable
+fun rememberPosterMode(model: Any?, hint: Boolean = false): Boolean {
+    if (hint) return true
+    val painter = rememberAsyncImagePainter(model)
+    val size = painter.intrinsicSize
+    val aspect = if (size.height > 0.5f) size.width / size.height else 1.9f
+    return aspect < 1.55f
+}
+
+/**
+ * 遮罩层：顶部（返回、状态栏）压暗，底部渐入页面底色当"内容纸"，
+ * 横向只压文字那一侧——右半边留给画面本身透光。
+ *
+ * @param hero 有横版剧照时左侧压得更重（画面亮），海报模式只轻压
+ */
+@Composable
+fun CinematicScrim(hero: Boolean, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize()) {
+        // 底部内容纸：把下面的列表"坐"在纯色上，滚动时文字始终干净
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0.00f to Color.Transparent,
+                    0.46f to Color(0x1F0A0A0C),
+                    0.68f to Color(0x8C0A0A0C),
+                    0.84f to Bg.copy(alpha = 0.96f),
+                    1.00f to Bg
+                )
+            )
+        )
+        // 顶部：返回键那一条压暗，画面顶边不出亮带
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0.00f to Color(0x8C000000),
+                    0.14f to Color(0x33000000),
+                    0.30f to Color.Transparent
+                )
+            )
+        )
+        // 左侧文字区
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    0.00f to Color(if (hero) 0xA6000000 else 0x8A000000),
+                    0.26f to Color(if (hero) 0x70000000 else 0x5C000000),
+                    0.50f to Color(if (hero) 0x1F000000 else 0x14000000),
+                    0.74f to Color.Transparent,
+                    1.00f to Color.Transparent
+                )
+            )
+        )
+    }
 }

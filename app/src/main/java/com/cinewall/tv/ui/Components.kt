@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -169,5 +170,36 @@ fun PosterFallback(name: String, modifier: Modifier = Modifier) {
             fontSize = 44.sp,
             fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
         )
+    }
+}
+
+/**
+ * 影视详情 / 选源页左上角那张竖版海报：**两个页面共用这一个组件**，
+ * 尺寸都吃 `Ui.detailPoster`，所以来回切换不会忽大忽小。
+ *
+ * 和墙上卡片不同，这张是要"端起来"的：14dp 圆角 + 34dp 投影 + 一道 1dp 高光描边，
+ * 商业app（Apple TV / 爱奇艺）详情页的海报都是这种"有厚度的纸"质感。
+ */
+@Composable
+fun FilmPoster(name: String, pic: String, width: Dp, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .width(width)
+            .aspectRatio(2f / 3f)
+            .shadow(30.dp, RoundedCornerShape(14.dp), clip = false)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF15151B))
+            .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(14.dp))
+    ) {
+        // 占位垫在底下：图挂了也能认出是哪部片，不会留下一块黑
+        PosterFallback(name)
+        if (pic.isNotBlank()) {
+            AsyncImage(
+                model = pic,
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }

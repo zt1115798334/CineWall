@@ -768,6 +768,18 @@ class AppState(private val context: Context) {
                 if (fresh.isNotEmpty()) {
                     sourceDigests = sourceDigests + fresh.associate { it.first to it.second!! }
                 }
+                // 顺手把探路拿到的详情喂给来源页的详情区：
+                // 只有 1 个源时（没有"全网搜同名"那条链路）简介/主演一直是空的，页面左半边空一大块。
+                if (screen == Screen.Sources) {
+                    val cur = aggVod
+                    if (cur != null && (cur.content.isBlank() || cur.actor.isBlank())) {
+                        val hit = batch.firstNotNullOfOrNull { item ->
+                            detailCache["${item.site.key}|${item.vod.id}"]
+                                ?.takeIf { it.content.isNotBlank() || it.actor.isNotBlank() }
+                        }
+                        if (hit != null) aggVod = richerVod(cur, hit).withProxy(imgProxy)
+                    }
+                }
             }
         }
     }

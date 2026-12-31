@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -76,6 +77,9 @@ fun SourcesScreen(state: AppState) {
     BackHandler { state.goBackFromSources() }
 
     val sources = state.aggSources
+    // 同详情页：backdrop 与 pic 相同（源站把竖版海报同时填了两个字段）就不能当横版剧照用
+    val backdropModel = vod.backdrop.ifBlank { vod.pic }
+    val posterMode = rememberPosterMode(backdropModel, hint = vod.backdrop.isBlank())
     val firstFocus = remember(vod.id) { FocusRequester() }
     // 只在进页时抢一次焦点：之后列表陆续长出新源，不能让焦点自己乱跳
     LaunchedEffect(vod.id) {
@@ -100,43 +104,26 @@ fun SourcesScreen(state: AppState) {
         // 来源页的背景要「看得见电影」，又不能盖住文字：30% 亮度 + 轻模糊刚好，
         // 比详情页再淡一点（这页信息量更大、停留时间更长）。
         CinematicBackdrop(
-            model = vod.backdrop.ifBlank { vod.pic },
-            posterMode = vod.backdrop.isBlank(),
+            model = backdropModel,
+            posterMode = posterMode,
+            // 手机横屏（紧凑档）高度只有 360dp，右侧再立一张海报卡会把正文全压住
+            showPosterCard = !Ui.compact,
             zoom = zoom,
-            blurRadius = if (vod.backdrop.isNotBlank()) 18.dp else 12.dp,
-            alpha = 0.9f * entered,
-            clearFrom = 0.34f,
-            clearTo = 0.84f
+            blurRadius = 34.dp,
+            alpha = entered,
+            clearFrom = 0.38f,
+            clearTo = 0.96f
         )
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0.00f to Color(0xA0000000),
-                        0.40f to Color(0x4D101014),
-                        1.00f to Bg
-                    )
-                )
-            )
-        )
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(
-                    colorStops = arrayOf(
-                        0.00f to Color(0xC2000000),
-                        0.42f to Color(0x55000000),
-                        0.74f to Color(0x12000000),
-                        1.00f to Color.Transparent
-                    )
-                )
-            )
-        )
+        // 和详情页同一套遮罩，两页观感一致
+        CinematicScrim(hero = !posterMode)
 
         // ------------------------------------------------------------------ 内容
         Column(
             Modifier
-                .fillMaxSize()
-                .widthIn(max = 940.dp)
+                // widthIn 必须在外层：先 fillMaxSize 会把宽度钉死成满屏，后面的 widthIn 直接被忽略，
+                // 这正是之前"字压在海报上"的根因。
+                .widthIn(max = if (posterMode && !Ui.compact) 560.dp else 940.dp)
+                .fillMaxHeight()
                 .verticalScroll(rememberScrollState())
                 .padding(start = Ui.detailPadX, top = Ui.detailPadY, bottom = Ui.detailPadY, end = Ui.detailPadX)
         ) {
@@ -156,26 +143,12 @@ fun SourcesScreen(state: AppState) {
             // -------------------------------------------------------- 详情区
             // 左海报 + 右文字：这是"这部电影"的落点，下面才是"在哪能看"
             Row(Modifier.fillMaxWidth()) {
-                Box(
-                    Modifier
-                        // 和详情页同一个尺寸（Ui.detailPoster）：两页来回切换时海报不能忽大忽小
-                        .width(Ui.detailPoster)
-                        .aspectRatio(2f / 3f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF14141A))
-                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp))
-                ) {
-                    PosterFallback(vod.name)
-                    if (vod.pic.isNotBlank()) {
-                        AsyncImage(
-                            model = vod.pic,
-                            contentDescription = vod.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
+                // 海报构图时右侧已经有那张大卡，左边再放一张小海报就是重复；
+                // 只有横版剧照构图（右侧没有海报）才需要这张"能看清的图"。
+                if (!posterMode || Ui.compact) {
+                    FilmPoster(name = vod.name, pic = vod.pic, width = Ui.detailPoster)
+                    Spacer(Modifier.width(16.dp))
                 }
-                Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         text = vod.name,

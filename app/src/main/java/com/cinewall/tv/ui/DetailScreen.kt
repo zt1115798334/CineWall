@@ -98,7 +98,10 @@ fun DetailScreen(state: AppState) {
     }
     val isFavorite = state.isFavorite(vod, site)
     val resumeEntry = state.historyFor(vod, site)
-    val hasBackdrop = vod.backdrop.isNotBlank()
+    // 采集源经常把 backdrop 直接填成 pic（同一张竖版海报），铺成 16:9 就是"糊墙"，
+    // 这种情况当没有横版剧照处理，走海报构图。
+    val backdropModel = vod.backdrop.ifBlank { vod.pic }
+    val posterMode = rememberPosterMode(backdropModel, hint = vod.backdrop.isBlank())
 
     // 进场动画：背景先到位，信息层延后上浮
     var entered by remember(vod.id) { mutableStateOf(false) }
@@ -154,53 +157,30 @@ fun DetailScreen(state: AppState) {
         // 左糊右清楚：文字压在左边糊掉的那半边，右边留给画面本身（见 ui/Backdrop.kt）。
         // 视差：内容往下翻时背景缓慢上移，露出画面别的部分；放大到 1.35 倍留出上下余量。
         CinematicBackdrop(
-            model = vod.backdrop.ifBlank { vod.pic },
-            posterMode = !hasBackdrop,
+            model = backdropModel,
+            posterMode = posterMode,
+            // 手机横屏（紧凑档）高度只有 360dp，右侧再立一张海报卡会把正文全压住
+            showPosterCard = !Ui.compact,
             zoom = zoom,
             stretchY = 1.35f,
             translationY = -scroll.value * 0.28f,
-            blurRadius = if (hasBackdrop) 20.dp else 14.dp,
-            alpha = (if (hasBackdrop) 0.78f else 0.94f) * bgAlpha,
-            clearFrom = 0.30f,
-            clearTo = 0.80f
+            blurRadius = 34.dp,
+            alpha = bgAlpha,
+            clearFrom = 0.36f,
+            clearTo = 0.95f
         )
 
-        // ------------------------------------------------------------ 遮罩两层
-        // 纵向：顶部微暗 → 中部留亮（让画面透出来）→ 底部彻底入黑，文字区才压得住
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0.00f to Color(0xB3000000),
-                        0.45f to Color(0x4D101014),
-                        // 底部不再直接压成纯黑：留一档能把画面压住、又没把图吃掉的黑，
-                        // 配合上面的视差，滚到简介区背景仍有画面（文字可读性靠这一档 + 横向渐变）
-                        1.00f to Color(0xE60A0A0C)
-                    )
-                )
-            )
-        )
-        // 横向：左侧更黑，保证标题和简介的对比度
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(
-                    colorStops = arrayOf(
-                        0.00f to Color(0xCC000000),
-                        0.40f to Color(0x59000000),
-                        0.72f to Color(0x12000000),
-                        // 右端彻底放开：这一半是「看的」，不该再压一层黑
-                        1.00f to Color.Transparent
-                    )
-                )
-            )
-        )
+        // 遮罩统一走 CinematicScrim：顶部压暗、底部内容纸、横向只压文字侧
+        CinematicScrim(hero = !posterMode)
 
         // ---------------------------------------------------------------- 信息
         Column(
             Modifier
-                .fillMaxHeight()
+                // widthIn 在外层才真的限得住宽度（先 fillMaxHeight 之后 widthIn 对宽度无约束，行会铺满屏）
                 // 大屏限一下文案宽度，否则 2200px 的屏幕上简介会拉成一整行、读不动
-                .widthIn(max = 760.dp)
+                // 海报构图时右侧立着清晰海报，文案栏收窄，别压到画面上
+                .widthIn(max = if (posterMode && !Ui.compact) 560.dp else 760.dp)
+                .fillMaxHeight()
                 // 手机横屏只有 360dp 高，简介 + 收藏 + 线路 + 选集必然超出一屏，必须可滚（电视上一屏放得下，滚也不影响）
                 .verticalScroll(scroll)
                 // 用绝对边距而不是百分比；整屏都是背景图，所以右边不再给海报留位置
@@ -279,24 +259,9 @@ fun DetailScreen(state: AppState) {
             // 背景那张是糊过的剧照/海报，**片子本身得有一张能看清的图**：
             // 左边竖版海报（清晰、带描边），右边主演 + 简介。这也正是影视仓详情页的读图顺序。
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                // 占位垫在底下：图挂了也能认出是哪部片，不会留下一块黑
-                Box(
-                    Modifier
-                        .width(Ui.detailPoster)
-                        .aspectRatio(2f / 3f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(8.dp))
-                ) {
-                    PosterFallback(vod.name)
-                    if (vod.pic.isNotBlank()) {
-                        AsyncImage(
-                            model = vod.pic,
-                            contentDescription = vod.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
+                // 海报与选源页共用 FilmPoster（尺寸、圆角、投影完全一致）；
+                // 但海报构图时右侧那张大卡已经在展示画面了，这里就不再重复一张
+                if (!posterMode || Ui.compact) FilmPoster(name = vod.name, pic = vod.pic, width = Ui.detailPoster)
                 Column(Modifier.weight(1f)) {
                     // 现在是哪个源在放，也得写在明面上（聚合后同一部片可能来自不同站）
                     Text(
