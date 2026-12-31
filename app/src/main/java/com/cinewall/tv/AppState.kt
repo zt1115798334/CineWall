@@ -42,7 +42,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 /** 影视墙里最多铺几个 spider 站点：一个接口常有 99 个站，全铺会拖死电视。 */
-private const val SPIDER_WALL_MAX = 12
+private const val SPIDER_WALL_MAX = 16
+
+/**
+ * 不出片、纯当壳子的 spider：配置中心（Wexconfig）和我的网盘（MyPan）首页没有影视数据。
+ * 它们占着墙的名额却只能返回空列表，之前 12 个名额里有 4 个被这类站点吃掉，
+ * 结果墙上的片全来自网盘站，用户点开永远是「要登夸克」。现在跳过，名额全给内容站。
+ */
+private val SPIDER_SKIP = setOf("Wexconfig", "MyPan")
 
 /** 首页聚合行最多摆多少部片（跨源去重后的容量，远超单源一屏的量）。 */
 private const val AGG_LIMIT = 200
@@ -542,6 +549,7 @@ class AppState(private val context: Context) {
             // 一个接口常常有 99 个 spider 站点，全铺进墙会把电视拖死（99×18 张海报），先取前若干个。
             val spiderSites = loaded.spiderSources
                 .filter { it.spiderUrl.isNotBlank() && it.className.isNotBlank() }
+                .filterNot { it.key in SPIDER_SKIP || it.name.contains("配置") || it.name.contains("网盘") }
                 .take(SPIDER_WALL_MAX)
                 .map { src ->
                     TvSite(

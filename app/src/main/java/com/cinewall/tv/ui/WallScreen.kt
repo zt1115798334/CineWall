@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.LinearProgressIndicator
@@ -63,19 +61,6 @@ fun WallScreen(state: AppState) {
 
     Column(Modifier.fillMaxSize().background(Bg)) {
         Header(state)
-
-        if (state.sites.isNotEmpty()) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = Ui.pagePad),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(state.sites) { site ->
-                    Pill(site.name) { state.openCategory(site) }
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-        }
 
         if (state.loading) {
             LinearProgressIndicator(
@@ -190,6 +175,11 @@ private fun Header(state: AppState) {
         )
         Spacer(Modifier.weight(1f))
         Spacer(Modifier.width(16.dp))
+        if (state.sites.isNotEmpty()) {
+            TextButton(onClick = { state.sites.firstOrNull()?.let { state.openCategory(it) } }) {
+                Text("分类", color = Gold, fontSize = 14.sp)
+            }
+        }
         TextButton(onClick = { state.navigate(Screen.Search) }) {
             Text("搜索", color = Gold, fontSize = 14.sp)
         }
