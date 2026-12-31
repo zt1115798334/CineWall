@@ -28,14 +28,28 @@ object PosterStore {
         return runCatching { sp?.getString(nameKey, null).orEmpty() }.getOrDefault("")
     }
 
-    /** 搜过但确实没图：记一笔，免得每次进墙都重新搜同一批空手而归的片名。 */
+    /**
+     * 搜过但确实没图：记一笔带时间戳，免得每次进墙都重新搜同一批空手而归的片名。
+     *
+     * 记时间戳是为了**能过期重试**：站点是活的，今天没图的老片，下周可能就有站上了图；
+     * 永久拉黑的话，一部片错过一次就永远是黑格子（真机上「虎胆龙威3」这批就是这样）。
+     */
     fun markMiss(nameKey: String) {
         if (nameKey.isEmpty()) return
-        runCatching { sp?.edit()?.putString("!$nameKey", "1")?.apply() }
+        runCatching {
+            sp?.edit()?.putString("!$nameKey", System.currentTimeMillis().toString())?.apply()
+        }
     }
 
     fun isMiss(nameKey: String): Boolean =
         nameKey.isNotEmpty() && runCatching { sp?.getString("!$nameKey", null) != null }.getOrDefault(false)
+
+    /** 上次"搜过没图"到现在多久了。老版本记的是 "1"，当作很久以前，允许立刻重试。 */
+    fun missAgeMs(nameKey: String): Long {
+        val raw = runCatching { sp?.getString("!$nameKey", null) }.getOrNull() ?: return Long.MAX_VALUE
+        val at = raw.toLongOrNull() ?: return Long.MAX_VALUE
+        return (System.currentTimeMillis() - at).coerceAtLeast(0L)
+    }
 
     fun put(nameKey: String, pic: String) {
         if (nameKey.isEmpty() || pic.isBlank()) return

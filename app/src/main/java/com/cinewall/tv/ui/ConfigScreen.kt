@@ -315,6 +315,33 @@ fun ConfigScreen(state: AppState) {
             fontSize = 12.sp
         )
 
+        if (state.parses.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "逐条自测：点「测」会拿一条真实的腾讯分享页过一遍这条解析站。" +
+                    "无结果说明它这会儿挂了，起播会走别的线路或内置兜底，不必挨个换线路试。",
+                color = TextDim, fontSize = 11.sp
+            )
+            state.parses.forEach { parse ->
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "· ${parse.name}  [type ${parse.type}]  ${parse.url}",
+                        color = Color(0xFFC2C2CC),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { state.testParse(parse) }, enabled = !state.parseTesting) {
+                        Text("测", color = Gold, fontSize = 12.sp)
+                    }
+                }
+            }
+            if (state.parseTestNote.isNotBlank()) {
+                Text(state.parseTestNote, color = Color(0xFF9FB08A), fontSize = 11.sp)
+            }
+        }
+
         Spacer(Modifier.height(14.dp))
         Text("网盘凭证（可选）", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
@@ -819,13 +846,19 @@ fun ConfigScreen(state: AppState) {
             Spacer(Modifier.height(8.dp))
             Text(
                 "点右侧可以停用慢站：停用的站点不参与铺墙、也不参与搜索，" +
-                    "99 个 spider 全开时这一项就是「怎么这么慢」的开关。",
+                    "99 个 spider 全开时这一项就是「怎么这么慢」的开关。" +
+                    "每站前面的「上次 N 部」是它上一轮真出片数：出 0 部的停掉最划算，" +
+                    "腾出来的名额会留给还没跑过的站。",
                 color = TextDim, fontSize = 11.sp
             )
+            TextButton(onClick = { state.disableDeadSites() }) {
+                Text("停用所有「上次 0 部」的站", color = Color(0xFFE09A72), fontSize = 12.sp)
+            }
             state.sites.take(24).forEach { site ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    val score = state.siteScoreOf(site.key)
                     Text(
-                        text = "· ${site.name}   [type ${site.type}]   ${site.api}",
+                        text = "· ${site.name}   [type ${site.type}]   ${scoreLabel(score)}   ${site.api}",
                         color = Color(0xFFC2C2CC),
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -1092,4 +1125,11 @@ private fun UpdatePanel(state: AppState) {
             overflow = TextOverflow.Ellipsis
         )
     }
+}
+
+/** 站点健康度标签：没跑过的说「未跑过」，跑过没出片的标出来（最该停的就是这批）。 */
+private fun scoreLabel(score: Int): String = when {
+    score < 0 -> "未跑过"
+    score == 0 -> "上次 0 部"
+    else -> "上次 $score 部"
 }

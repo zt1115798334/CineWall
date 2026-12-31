@@ -25,6 +25,7 @@ import com.cinewall.tv.data.LoadedConfig
 import com.cinewall.tv.data.ParseApi
 import com.cinewall.tv.data.PlayerSession
 import com.cinewall.tv.data.PlayLine
+import com.cinewall.tv.data.Resolver
 import com.cinewall.tv.data.PlayParser
 import com.cinewall.tv.data.PosterFiller
 import com.cinewall.tv.data.PosterStore
@@ -53,7 +54,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** 影视墙里最多铺几个 spider 站点：一个接口常有 99 个站，全铺会拖死电视。 */
-private const val SPIDER_WALL_MAX = 24
+    /**
+     * spider 站点候选池上限（不是最终上墙数：真正跑几个由 WallLoader 按站点健康度排序后取）。
+     *
+     * 之前这里写 24 就等于「先按配置文件顺序砍到 24 个，再从中挑」——
+     * 停掉死站之后腾出的名额没法给没跑过的站，墙永远只有那批人。
+     * 现在把全仓站点都放进候选池（99 个也只是包一层 TvSite），排序和限额交给 WallLoader。
+     */
+private const val SPIDER_WALL_MAX = 99
 
 /**
  * 不出片、纯当壳子的 spider：配置中心（Wexconfig）和我的网盘（MyPan）首页没有影视数据。
@@ -252,6 +260,31 @@ class AppState(private val context: Context) {
      * 内置兜底解析:配置里的 parses 全失败后,再用内置那批通用解析接口并发试一次。
      * 只在「配置解析全挂」之后才跑,不影响正常起播。
      */
+    /** 解析自测的结论（设置页一行字）。空 = 没测过。 */
+    var parseTestNote by mutableStateOf("")
+        private set
+    var parseTesting by mutableStateOf(false)
+        private set
+
+    /**
+     * 单独试一条解析接口：拿真实的腾讯分享页跑一次，看它这一秒到底通不通。
+     * 饭太硬那批公共解析时常整批失效，界面只给一句「播不了」没法定位，这条给用户一个可点的答案。
+     */
+    fun testParse(parse: ParseApi) {
+        if (parseTesting) return
+        scope.launch {
+            parseTesting = true
+            parseTestNote = "正在测「${parse.name}」…"
+            val result = runCatching { Resolver.testParse(parse) }.getOrNull()
+            parseTestNote = when {
+                result == null -> "「${parse.name}」测试异常"
+                result.ok -> "「${parse.name}」通 · 拿到 ${result.url.take(28)}…"
+                else -> "「${parse.name}」无结果（这条解析站这会儿不可用）"
+            }
+            parseTesting = false
+        }
+    }
+
     var builtinParse by mutableStateOf(Store.builtinParse(context))
         private set
 
@@ -269,6 +302,36 @@ class AppState(private val context: Context) {
         if (!next.add(key)) next.remove(key)
         disabledSites = next
         Store.saveDisabledSites(context, next)
+    }
+
+    /**
+     * 记一站这一轮的表现。下一轮铺墙按它排序（[Store.siteRank]），
+     * 于是「能出片的站」越跑越靠前，死站自己沉到底 —— 99 个源只跑 24 个名额时不至于抽空签。
+     */
+    private fun recordSiteStat(key: String, count: Int, picRate: Int, ms: Long) {
+        runCatching {
+            Store.saveSiteScore(context, key, count)
+            if (count > 0) {
+                Store.saveSiteMs(context, key, ms)
+                Store.saveSitePicRate(context, key, picRate)
+            }
+        }
+    }
+
+    /** 站点这一轮出过几部片：设置页据此标「上次 N 部」/「上次 0 部」，用户一眼知道该停谁。 */
+    fun siteScoreOf(key: String): Int = Store.siteScore(context, key)
+
+    /** 一键停用「上次一部片都没出」的站点。换接口之后第一轮还没数据，不会误伤。 */
+    fun disableDeadSites() {
+        val dead = sites.filter { it.key !in disabledSites && Store.siteScore(context, it.key) == 0 }
+        if (dead.isEmpty()) {
+            status = "没有可停用的死站（上次出过片的站不会被自动停）"
+            return
+        }
+        val next = disabledSites + dead.map { it.key }
+        disabledSites = next
+        Store.saveDisabledSites(context, next)
+        status = "已停用 ${dead.size} 个上次没出片的站"
     }
 
     var dohEnabled by mutableStateOf(Store.dohEnabled(context))
@@ -874,7 +937,7 @@ class AppState(private val context: Context) {
             }
             if (rows.isEmpty() && cachedRows.isNotEmpty()) {
                 rows = publishWall(cachedRows.map { row -> row.copy(items = row.items.withProxy(imgProxy)) })
-                status = "已显示上次的墙：${rows.sumOf { it.items.size }} 部片（正在后台刷新…）"
+                status = "${rows.sumOf { it.items.size }} 部片 · 缓存已出 · 刷新中…"
             }
         }
 
@@ -988,7 +1051,7 @@ class AppState(private val context: Context) {
         scope.launch {
             loading = true
             wallEnhanced = false
-            status = "正在拉取资源接口…"
+            status = "拉取资源接口…"
 
             // 冷启动第一屏：先把上次的墙摆出来，再谈刷新。
             // 用户对「慢」的体感几乎全在「打开后十几秒空屏」，这一步能把空屏时间压到 0。
@@ -998,7 +1061,7 @@ class AppState(private val context: Context) {
                 }.map { row -> row.copy(items = row.items.withProxy(imgProxy)) }
                 if (cached.isNotEmpty()) {
                     rows = publishWall(cached)
-                    status = "已显示上次的墙：${rows.sumOf { it.items.size }} 部片（正在后台刷新…）"
+                    status = "${rows.sumOf { it.items.size }} 部片 · 缓存已出 · 刷新中…"
                 }
             }
 
@@ -1057,13 +1120,13 @@ class AppState(private val context: Context) {
 
             // 1) 优先用增强服务：一次请求拿整墙，且每条自带剧照与播放线路
             if (server != null) {
-                status = "正在读取增强影视墙…"
+                status = "读增强影视墙…"
                 val enhanced = runCatching { serverWall.load(serverUrl, server) }.getOrNull()
                 if (enhanced != null) {
                     rows = publishWall(enhanced.rows.map { row -> row.copy(items = row.items.withProxy(imgProxy)) })
                     siteClasses = siteClasses + (server.key to enhanced.classes)
                     wallEnhanced = true
-                    status = "增强影视墙：${rows.sumOf { row -> row.items.size }} 部片（含 TMDB 剧照）" +
+                    status = "${rows.sumOf { row -> row.items.size }} 部片 · 增强墙（TMDB 剧照）" +
                         proxyNote()
                 }
             }
@@ -1073,18 +1136,21 @@ class AppState(private val context: Context) {
             val wallTargets = (configured + spiderSites).filter { it.key !in disabledSites }
             if (wallSources.isEmpty()) {
                 val targets = if (configured.isEmpty() && spiderSites.isEmpty()) merged else wallTargets
-                status = "已加载 ${targets.size} 个站点，正在生成影视墙…"
+                status = "${targets.size} 个站点 · 铺墙中…"
                 // 流式：每站回来一行就铺一行，首屏不必等最慢那个 spider 站
                 val live = LinkedHashMap<String, WallRow>()
                 runCatching {
-                    wallLoader.build(targets) { row, classes ->
+                    wallLoader.build(
+                        targets,
+                        rank = { site -> Store.siteRank(context, site.key) },
+                        onStat = { key, count, picRate, ms -> recordSiteStat(key, count, picRate, ms) }
+                    ) { row, classes ->
                         live[row.site.key] = row.copy(items = row.items.withProxy(imgProxy))
                         siteClasses = siteClasses + classes
                         // 边出边重算聚合：首页那行「全部影片 · N 部」的片数随货源回来往上长，
                         // 而不是等最后一刻才一次性出现。
                         rows = publishWall(live.values.toList())
-                        status = "已出 ${wallSources.size} 个源 / " +
-                            "${rows.sumOf { it.items.size }} 部片，仍在加载…"
+                        status = "${rows.sumOf { it.items.size }} 部片 · ${wallSources.size} 源 · 加载中"
                     }
                 }
                     .onSuccess { built ->
@@ -1092,10 +1158,9 @@ class AppState(private val context: Context) {
                         rows = publishWall(finalRows)
                         siteClasses = siteClasses + built.classes
                         withContext(Dispatchers.IO) { WallCache.save(context, wallSources) }
-                        status = "影视墙就绪：${rows.sumOf { row -> row.items.size }} 部片" +
-                            "（${wallSources.size} 个源合并去重" +
-                            (if (built.noGood > 0) "，${built.noGood}/${built.probed} 个源无响应" else "") +
-                            "）" + proxyNote()
+                        status = "${rows.sumOf { row -> row.items.size }} 部片 · ${wallSources.size} 源" +
+                            (if (built.noGood > 0) " · ${built.noGood}/${built.probed} 无响应" else "") +
+                            proxyNote()
                         catchUpWall(built.failed)
                     }
                     .onFailure { e ->
@@ -1104,8 +1169,7 @@ class AppState(private val context: Context) {
                         // 状态改成「生成失败」，用户看到的就是一面空墙。
                         if (live.isNotEmpty()) {
                             rows = publishWall(live.values.toList())
-                            status = "影视墙部分就绪：${live.size} 个源 / " +
-                                "${rows.sumOf { row -> row.items.size }} 部片，其余源暂未响应"
+                            status = "${rows.sumOf { row -> row.items.size }} 部片 · ${live.size} 源 · 其余未响应"
                             withContext(Dispatchers.IO) { WallCache.save(context, wallSources) }
                         } else {
                             status = "影视墙生成失败：${e.message}"
@@ -1118,12 +1182,15 @@ class AppState(private val context: Context) {
                 val live = LinkedHashMap<String, WallRow>()
                 wallSources.forEach { row -> live[row.site.key] = row }
                 val refreshed = runCatching {
-                    wallLoader.build(spiderSites) { row, classes ->
+                    wallLoader.build(
+                        spiderSites,
+                        rank = { site -> Store.siteRank(context, site.key) },
+                        onStat = { key, count, picRate, ms -> recordSiteStat(key, count, picRate, ms) }
+                    ) { row, classes ->
                         live[row.site.key] = row.copy(items = row.items.withProxy(imgProxy))
                         siteClasses = siteClasses + classes
                         rows = publishWall(live.values.toList())
-                        status = "后台刷新：已出 ${wallSources.size} 个源 / " +
-                            "${rows.sumOf { it.items.size }} 部片，仍在加载…"
+                        status = "${rows.sumOf { it.items.size }} 部片 · ${wallSources.size} 源 · 后台刷新中"
                     }
                 }.getOrNull()
                 if (refreshed != null) {
@@ -1137,8 +1204,7 @@ class AppState(private val context: Context) {
                         }
                         rows = publishWall(finalRows)
                         withContext(Dispatchers.IO) { WallCache.save(context, wallSources) }
-                        status = "影视墙已刷新：${rows.sumOf { row -> row.items.size }} 部片" +
-                            "（${wallSources.size} 个源合并去重）" + proxyNote()
+                        status = "${rows.sumOf { row -> row.items.size }} 部片 · ${wallSources.size} 源 · 已刷新" + proxyNote()
                         catchUpWall(refreshed.failed)
                     }
                 }
@@ -1168,6 +1234,10 @@ class AppState(private val context: Context) {
      * 只有一个源有货时无从合并，这时就照原样显示它的货架，至少不是空屏。
      */
     private fun publishWall(sources: List<WallRow>): List<WallRow> {
+        // 先把"这次换掉的那批片"的封面记进海报库，再去算新墙。
+        // 不这么做的话，同名片从"带图的站"换到"不带图的站"时封面就丢了，
+        // 真机上表现为：刷新前张张有图，刷新后冒出一排「心」「明」「复」首字占位。
+        keepPics(wallSources)
         val rowsOnly = sources.filter { !it.aggregate }
         wallSources = rowsOnly
         val agg = Aggregator.aggregateRow(rowsOnly, limit = AGG_LIMIT) ?: return rowsOnly
@@ -1185,6 +1255,23 @@ class AppState(private val context: Context) {
         }.withStoredPosters()
         schedulePosterFill()
         return rows
+    }
+
+    /**
+     * 旧墙里"有图的那条"进海报库。海报库是按干净片名存的，所以记录能跨站、跨刷新复用；
+     * 之后任何一站再给出同名无图条目，[withStoredPosters] 都会把这张图贴回去。
+     */
+    private fun keepPics(old: List<WallRow>) {
+        if (old.isEmpty()) return
+        old.forEach { row ->
+            row.items.forEach { vod ->
+                if (vod.pic.isBlank()) return@forEach
+                val key = Aggregator.nameKey(vod.name)
+                if (key.isNotBlank() && PosterStore.get(key).isBlank()) {
+                    runCatching { PosterStore.put(key, vod.pic) }
+                }
+            }
+        }
     }
 
     /** 把 [PosterStore] 里已经补到的封面贴回卡片：冷启动进墙就直接有图，不用再等一轮搜索。 */
@@ -1207,15 +1294,16 @@ class AppState(private val context: Context) {
         catchUpRunning = true
         scope.launch {
             val got = runCatching {
-                withContext(Dispatchers.IO) { wallLoader.retry(targets) }
+                withContext(Dispatchers.IO) {
+                    wallLoader.retry(targets) { key, count, picRate, ms -> recordSiteStat(key, count, picRate, ms) }
+                }
             }.getOrDefault(emptyList())
             if (got.isNotEmpty()) {
                 val live = wallSources.associateBy { it.site.key }.toMutableMap()
                 got.forEach { row -> live[row.site.key] = row.copy(items = row.items.withProxy(imgProxy)) }
                 rows = publishWall(live.values.toList())
                 withContext(Dispatchers.IO) { runCatching { WallCache.save(context, wallSources) } }
-                status = "影视墙补全：${rows.sumOf { it.items.size }} 部片" +
-                    "（${wallSources.size} 个源合并去重）" + proxyNote()
+                status = "${rows.sumOf { it.items.size }} 部片 · ${wallSources.size} 源 · 已补全" + proxyNote()
             }
             catchUpRunning = false
         }

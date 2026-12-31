@@ -29,6 +29,9 @@ object PosterFiller {
     private const val PER_SEARCH_MS = 7_000L
     private const val SITES_PER_ITEM = 2
 
+    /** "搜过没图"的记录多久之后允许再搜一次：太短会每轮回搜同一批空手片，太长等于永久拉黑。 */
+    private const val MISS_RETRY_MS = 7L * 24 * 3600 * 1000
+
     /**
      * @return 本轮补到的张数；补到的地址已经写进 [PosterStore]，调用方重新发一次墙即可生效。
      */
@@ -41,7 +44,8 @@ object PosterFiller {
             .distinctBy { Aggregator.nameKey(it.second.name) }
             .filter {
                 val key = Aggregator.nameKey(it.second.name)
-                PosterStore.get(key).isBlank() && !PosterStore.isMiss(key)
+                PosterStore.get(key).isBlank() &&
+                (!PosterStore.isMiss(key) || PosterStore.missAgeMs(key) > MISS_RETRY_MS)
             }
             .take(MAX_ITEMS)
         if (todo.isEmpty()) return 0

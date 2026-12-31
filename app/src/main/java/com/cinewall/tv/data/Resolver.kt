@@ -139,6 +139,28 @@ object Resolver {
     }
 
     /**
+     * 设置页「解析自测」：拿一条真实的分享页 URL，单独试一条解析接口。
+     *
+     * 为什么值得做：饭太硬那 4 条公共解析会整批失效，而界面上只有一句「播不了」。
+     * 有了这个，用户能自己看见「解析·王 通 / 解析·帅 无结果」，从而知道该关谁、
+     * 或者该去别处找一条能用的。测试串用的是配置里真实出现过的腾讯分享页。
+     */
+    suspend fun testParse(parse: ParseApi, share: String = TEST_SHARE): Result =
+        withContext(Dispatchers.IO) {
+            val hay = withTimeoutOrNull(PARSE_TIMEOUT_MS) {
+                runCatching { tryParse(share, parse, emptyMap()) }.getOrNull()
+            }
+            if (hay.isNullOrBlank()) {
+                Result("", "解析·${parse.name} 无结果", emptyMap(), listOf("解析·${parse.name} 无结果"))
+            } else {
+                Result(hay, "解析·${parse.name}", extraHeader(parse), listOf("解析·${parse.name} 通"))
+            }
+        }
+
+    /** 解析自测用的分享页：实测能被多数 type0 解析站识别成一条「可播」的片子页。 */
+    const val TEST_SHARE = "https://v.qq.com/x/cover/mzc00200nkzol5n/w41031n"
+
+    /**
      * 并发跑所有解析接口，第一个拿到流地址的直接返回，其余协程立刻取消。
      *
      * 失败的那些逐个写进 trail（顺序不保证，排查够用），这样失败页上还能看到

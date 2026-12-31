@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -252,16 +253,19 @@ private fun Header(state: AppState) {
             Spacer(Modifier.width(8.dp))
             Text("· 增强墙", color = Gold, fontSize = 12.sp)
         }
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.width(16.dp))
+        // 状态行是这页信息量最大的一行（「N 部片 · M 源 · 加载中」），
+        // 之前用 weight(1f,fill=false)+宽上限，被两侧 Spacer 挤到只剩两百多 dp，
+        // 真机上永远显示成「后台刷新：已出…」。现在剩余宽度全给它，靠右对齐。
         Text(
             text = state.status,
             color = TextDim,
             fontSize = 13.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false).widthIn(max = 440.dp)
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
         )
-        Spacer(Modifier.weight(1f))
         Spacer(Modifier.width(16.dp))
         if (state.sites.isNotEmpty()) {
             TextButton(onClick = { state.sites.firstOrNull()?.let { state.openCategory(it) } }) {

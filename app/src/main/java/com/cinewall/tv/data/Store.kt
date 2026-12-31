@@ -371,6 +371,48 @@ object Store {
     fun saveDisabledSites(context: Context, value: Set<String>) {
         sp(context).edit().putStringSet(KEY_DISABLED_SITES, value).apply()
     }
+
+    /**
+     * 站点健康度：上一次这站在墙上出了几部片。
+     *
+     * 为什么需要：饭太硬那种 99 个 spider 的仓库，App 每轮只跑前 24 个（跑全量会拖死电视），
+     * 而这 24 个是按配置文件顺序取的 —— 前 24 个里可能一半是死站/重复站，
+     * 结果就是「300 个源但墙上一两百部」。记下每站上次出片数之后，
+     * 下一轮先把能出片的站排进名额，死站自然沉底：同一份配置能出的片更多、首屏也更快。
+     *
+     * 0 = 上次没出片；-1 表示从没跑过（排在「出过片」的后面，但比 0 靠前）。
+     */
+    fun siteScore(context: Context, key: String): Int = sp(context).getInt("site_ok_$key", -1)
+
+    fun saveSiteScore(context: Context, key: String, count: Int) {
+        sp(context).edit().putInt("site_ok_$key", count).apply()
+    }
+
+    /** 上一次这站给出的条目里，带海报的比例（0..100）。 */
+    fun sitePicRate(context: Context, key: String): Int = sp(context).getInt("site_pic_$key", -1)
+
+    fun saveSitePicRate(context: Context, key: String, rate: Int) {
+        sp(context).edit().putInt("site_pic_$key", rate.coerceIn(0, 100)).apply()
+    }
+
+    /**
+     * 站点整体打分，三个因素一起算：
+     *  - 出片数（主角，片多才有墙上内容）；
+     *  - **带图率**：只按片数排会让"一次吐 30 部但整页没封面"的站挤掉带图的老站，
+     *    真机现象是「刷新后冒出一排首字占位」。带图率 0 的站权重砍到四成，图率满的站全额；
+     *  - 耗时：极慢的站每 30 秒扣 1 分，别为它拖住首屏。
+     */
+    fun siteRank(context: Context, key: String): Double {
+        val score = siteScore(context, key)
+        if (score <= 0) return score.toDouble()
+        val rate = sitePicRate(context, key).let { if (it < 0) 60 else it } / 100.0
+        val ms = sp(context).getInt("site_ms_$key", 0)
+        return score * (0.4 + 0.6 * rate) - ms / 30_000.0
+    }
+
+    fun saveSiteMs(context: Context, key: String, ms: Long) {
+        sp(context).edit().putInt("site_ms_$key", ms.toInt()).apply()
+    }
 }
 
 /** 一套资源接口（饭太硬、自建、朋友分享的仓库地址…），设置页可一键切换。 */

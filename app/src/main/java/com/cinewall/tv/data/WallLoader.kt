@@ -73,16 +73,26 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
     }
 
     /**
+     * @param rank 站点优先级（越大越先跑）。饭太硬有 99 个 spider 而墙上只放得下
+     *             [SPIDER_LIMIT] 个名额，按配置顺序取等于"抽奖"——上半截多是死站时，
+     *             墙就很空。调用方接上 [Store.siteRank] 之后，出过片的站先上车。
+     * @param onStat 每站回音的统计：(站点 key, 出片数, 耗时 ms)。用来喂 [Store.saveSiteScore]，
+     *             让下一轮的 [rank] 有依据。
      * @param onRow 每出来一行就回调一次，墙可以边加载边铺（首屏感知时间从「最慢那个站」
      *              降到「最快那个站」）。回调在调用者线程，UI 侧自行切主线程。
      */
     suspend fun build(
         sites: List<TvSite>,
         perRow: Int = 30,
+        rank: ((TvSite) -> Double)? = null,
+        onStat: ((String, Int, Int, Long) -> Unit)? = null,
         onRow: ((WallRow, Map<String, List<VodClass>>) -> Unit)? = null
     ): WallBuild = coroutineScope {
         val http = sites.filter { !it.isSpider }
-        val spiders = sites.filter { it.isSpider }.take(SPIDER_LIMIT)
+        // 名额有限，先紧着"上一轮真出过片"的站跑；从没跑过的排在中段，上次 0 部片的沉底。
+        val spiders = sites.filter { it.isSpider }
+            .sortedByDescending { site -> runCatching { rank?.invoke(site) ?: 0.0 }.getOrDefault(0.0) }
+            .take(SPIDER_LIMIT)
 
         // 谁先回来谁先上墙：所有站同时发车，结果统一塞进 channel，
         // 主循环收到一条就回调一条 —— 首屏感知时间等于「最快那个站」而不是「最慢那个站」。
@@ -102,7 +112,9 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
 
         http.forEach { site ->
             workers.launch {
-                emit(runCatching { probe(site, perRow) }.getOrElse { Probe(site, null, emptyList()) })
+                val t0 = System.currentTimeMillis()
+                emit(runCatching { probe(site, perRow) }.getOrElse { Probe(site, null, emptyList()) }
+                    .let { it.copy(elapsed = System.currentTimeMillis() - t0) })
             }
         }
         // spider 仍要分批：同时 init 12 个加固包会互相抢 CPU，分批反而更快出结果
@@ -111,8 +123,10 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
                 val batchProbes = batch
                     .map { (index, site) ->
                         async {
+                            val t0 = System.currentTimeMillis()
                             runCatching { probe(site, perRow, wantClasses = index < SPIDER_CLASS_CARRIER) }
                                 .getOrElse { Probe(site, null, emptyList()) }
+                                .let { it.copy(elapsed = System.currentTimeMillis() - t0) }
                         }
                     }
                     .awaitAll()
@@ -138,6 +152,9 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
             got++
             if (probe.row != null) rowsGot++
             results += probe
+            onStat?.let { stat ->
+                runCatching { stat(probe.site.key, probe.row?.items?.size ?: 0, probe.picRate, probe.elapsed) }
+            }
             probe.row?.let { row -> onRow?.invoke(row, mapOf(probe.site.key to probe.classes)) }
         }
         out.close()
@@ -256,12 +273,28 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
      *
      * 这批站给的时间比首轮宽（[RETRY_TIMEOUT_MS]），因为它们已经证明了自己只是慢。
      */
-    suspend fun retry(sites: List<TvSite>, perRow: Int = 30): List<WallRow> = coroutineScope {
+    suspend fun retry(
+        sites: List<TvSite>,
+        perRow: Int = 30,
+        onStat: ((String, Int, Int, Long) -> Unit)? = null
+    ): List<WallRow> = coroutineScope {
         sites.chunked(SPIDER_BATCH).flatMap { batch ->
             batch.map { site ->
                 async {
-                    runCatching { probe(site, perRow, timeoutOverride = RETRY_TIMEOUT_MS) }
-                        .getOrNull()?.row
+                    val t0 = System.currentTimeMillis()
+                    val probe = runCatching { probe(site, perRow, timeoutOverride = RETRY_TIMEOUT_MS) }
+                        .getOrNull()
+                    onStat?.let { stat ->
+                        runCatching {
+                            stat(
+                                site.key,
+                                probe?.row?.items?.size ?: 0,
+                                probe?.picRate ?: 0,
+                                System.currentTimeMillis() - t0
+                            )
+                        }
+                    }
+                    probe?.row
                 }
             }.awaitAll()
         }.filterNotNull()
@@ -315,6 +348,15 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
     private data class Probe(
         val site: TvSite,
         val row: WallRow?,
-        val classes: List<VodClass>
-    )
+        val classes: List<VodClass>,
+        val elapsed: Long = 0L
+    ) {
+        /** 这一站给出的条目里带海报的百分比：排序时用它压住"片多但整页没图"的站。 */
+        val picRate: Int
+            get() {
+                val items = row?.items.orEmpty()
+                if (items.isEmpty()) return 0
+                return items.count { it.pic.isNotBlank() } * 100 / items.size
+            }
+    }
 }
