@@ -96,6 +96,7 @@
 |---|---|---|
 | ~~release 签名 + 混淆策略~~ | 已做（0.13.0） | `signingConfigs` 从 `local.properties` 的 `RELEASE_*` 读 keystore，release 用正式包名 `com.cinewall.tv`；R8 暂关（99 个加固 spider 靠反射 + 动态 dex，逐类 keep 成本高，等混淆规则补齐再开） |
 | ~~字幕 / 音轨~~ | 已完成（0.13.0 / 0.14.0） | 内嵌轨道走 `Tracks.Group` + `TrackSelectionOverride`；外挂 srt/ass/vtt 走 `MediaItem.SubtitleConfiguration`（`DefaultMediaSourceFactory` 合并，按后缀选 mime），播放页「更多」带地址输入框、设置页存默认值 |
+| **遥控/手势手感** | 已做（0.18.0） | 控制层收起时方向键接管：左右 ±10 秒（可长按连发）、上下调音量、确认键播放/暂停；触屏双击左/右 1/3 跳 10 秒、双击中间暂停；控制层 6 秒无操作自动收起（任意按键都重置计时），展开时方向键仍归控件做焦点导航 |
 | ~~解码方式（硬/软）~~ | 已做（0.14.0） | `DefaultRenderersFactory.setEnableDecoderFallback(true)` + 自定义 `MediaCodecSelector`（自动/优先硬解/强制软解三档，软解用 Android 自带 `softwareOnly` codec，**不引 ffmpeg 扩展、不增包体**）；过滤为空自动退回完整列表 |
 | ~~直播 / EPG~~ | 已完成（0.14.0 / 0.15.0） | `LiveSource` 解析 m3u 与 TVBox `#genre#` txt；`EpgGuide` 解 XMLTV（`channel`/`display-name`/`programme`，时间带不带时区都认），频道名归一后模糊匹配；列表行显「正在播 + 时段」，点「节目单」看当天时间轴（当前节目 ▶ + 简介 + 进度），30 秒自动跨节目；频道可 ★ 收藏，顶部出「收藏」分组 |
 | ~~Drive（AList/WebDAV）~~ | 已做（0.14.0） | `DriveClient`：AList `POST /api/fs/list` + `/api/fs/get`（`raw_url` 缺失退回 `/d/` 直链）、WebDAV `PROPFIND`（Basic Auth，播放时经 `EXTRA_HEADER` 带头）；只读浏览，不做上传删除 |

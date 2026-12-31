@@ -1,6 +1,9 @@
 package com.cinewall.tv
 
+import android.content.Context
+import android.media.AudioManager
 import android.os.Bundle
+import android.view.KeyEvent
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -10,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,6 +118,9 @@ class PlayerActivity : ComponentActivity() {
     private val errorText = mutableStateOf<String?>(null)
     private val trailText = mutableStateOf("")
     private val showControls = mutableStateOf(true)
+
+    /** 最后一次按键/触摸时间：控制层靠它实现「6 秒无操作自动收起」。 */
+    private var lastInteract = System.currentTimeMillis()
     private val speedState = mutableFloatStateOf(1f)
     /** 顶部 HUD：当前视频分辨率（ExoPlayer 拿到的 Format），空串表示还没拿到。 */
     private val videoSize = mutableStateOf("")
@@ -132,6 +140,11 @@ class PlayerActivity : ComponentActivity() {
     /** 上一次自动救火的原因，写在 HUD 上让用户看得见「它替我做了什么」。 */
     private val rescueNote = mutableStateOf("")
     private var bufferingSince = 0L
+
+    /** 遥控左右/上下键、双击屏幕时的即时反馈（1.6 秒自动消失）。 */
+    private val gestureHint = mutableStateOf("")
+    private var hintJob: Job? = null
+    private val audio by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     private var rescuing = false
     private val scaleState = mutableIntStateOf(0)
     private val posMs = mutableLongStateOf(0L)
@@ -578,6 +591,69 @@ class PlayerActivity : ComponentActivity() {
         return if (mbps >= 1.0) "%.1f Mbps".format(mbps) else "${bps / 1000} kbps"
     }
 
+    /**
+     * 遥控器手感：控制层收起时（沉浸看片），方向键直接干活——
+     * 左/右 ±10 秒、上/下 音量、确认键 播放暂停；控制层展开时把方向键还给控件做焦点导航，
+     * 否则用户永远移不到「选集/倍速」那些按钮上，这是最容易做坏的地方。
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) lastInteract = System.currentTimeMillis()
+        if (event.action == KeyEvent.ACTION_DOWN &&
+            !showControls.value && sheet.value == null && player != null
+        ) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> { nudge(-10); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { nudge(10); return true }
+                KeyEvent.KEYCODE_DPAD_UP -> { changeVolume(1); return true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { changeVolume(-1); return true }
+                KeyEvent.KEYCODE_DPAD_CENTER,
+                KeyEvent.KEYCODE_ENTER,
+                KeyEvent.KEYCODE_NUMPAD_ENTER,
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                    val exo = player ?: return true
+                    if (exo.isPlaying) exo.pause() else exo.play()
+                    flashHint(if (exo.isPlaying) "播放" else "暂停")
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    /** 快进/快退：夹在 0 与总时长之间，播完的片按右键不会跳成「已结束」。 */
+    private fun nudge(deltaSec: Int) {
+        val exo = player ?: return
+        val duration = exo.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val target = (exo.currentPosition + deltaSec * 1000L).coerceIn(0L, duration)
+        exo.seekTo(target)
+        posMs.longValue = target
+        flashHint(
+            (if (deltaSec > 0) "快进 " else "快退 ") +
+                (if (deltaSec > 0) deltaSec else -deltaSec) + " 秒 · " + clock(target)
+        )
+    }
+
+    private fun changeVolume(delta: Int) {
+        val manager = audio
+        manager.adjustStreamVolume(
+            AudioManager.STREAM_MUSIC,
+            if (delta > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER,
+            AudioManager.FLAG_REMOVE_SOUND_AND_VIBRATE
+        )
+        val max = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val current = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        flashHint("音量 ${current * 100 / max}%")
+    }
+
+    private fun flashHint(text: String) {
+        gestureHint.value = text
+        hintJob?.cancel()
+        hintJob = lifecycleScope.launch {
+            kotlinx.coroutines.delay(1600)
+            gestureHint.value = ""
+        }
+    }
+
     private fun startTicker() {
         ticker?.cancel()
         ticker = lifecycleScope.launch {
@@ -657,6 +733,15 @@ class PlayerActivity : ComponentActivity() {
     @Composable
     private fun PlayerUi(exo: ExoPlayer) {
         val session = sessionState.value
+        // 沉浸看片：6 秒没有任何按键/触摸就收起控制层，方向键随即交给「快进/音量」
+        LaunchedEffect(Unit) {
+            while (true) {
+                kotlinx.coroutines.delay(400)
+                if (showControls.value && System.currentTimeMillis() - lastInteract > 6000L) {
+                    showControls.value = false
+                }
+            }
+        }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(
                 factory = { ctx ->
@@ -677,12 +762,30 @@ class PlayerActivity : ComponentActivity() {
                 }
             )
 
-            // 点空白处显隐控制层（影视仓同样的交互：5 秒无操作自动收起）
+            // 空白区手势（影视仓同样的交互：5 秒无操作自动收起控制层）
+            // 单击 = 显隐控制层；双击左/右 1/3 = ±10 秒；双击中间 = 播放/暂停。
             Box(
                 Modifier
                     .fillMaxSize()
-                    .clickable {
-                        showControls.value = !showControls.value
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = {
+                                showControls.value = !showControls.value
+                                lastInteract = System.currentTimeMillis()
+                            },
+                            onDoubleTap = { offset ->
+                                val width = size.width.coerceAtLeast(1)
+                                when {
+                                    offset.x < width / 3f -> nudge(-10)
+                                    offset.x > width * 2f / 3f -> nudge(10)
+                                    else -> {
+                                        val exo = player ?: return@detectTapGestures
+                                        if (exo.isPlaying) exo.pause() else exo.play()
+                                        flashHint(if (exo.isPlaying) "播放" else "暂停")
+                                    }
+                                }
+                            }
+                        )
                     }
             )
 
@@ -692,6 +795,20 @@ class PlayerActivity : ComponentActivity() {
                     Spacer(Modifier.weight(1f))
                     BottomBar(session)
                 }
+            }
+
+            val hint = gestureHint.value
+            if (hint.isNotBlank()) {
+                Text(
+                    text = hint,
+                    color = Color(0xFFF3C767),
+                    fontSize = 15.sp,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 110.dp)
+                        .background(Color(0xC9000000), androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                        .padding(horizontal = 16.dp, vertical = 9.dp)
+                )
             }
 
             val err = errorText.value
