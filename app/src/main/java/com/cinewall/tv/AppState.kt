@@ -559,7 +559,7 @@ class AppState(private val context: Context) {
             .distinctBy { it.site.key }
         // 墙上现成的同名片优先于网络搜索：各源分行里只要出现过同名，就是一条真能点的源。
         val fromWall = rows.filter { !it.aggregate }.flatMap { row ->
-            row.items.filter { Aggregator.sameFilm(vod.name, it.name) }
+            row.items.filter { Aggregator.sameFilm(vod, it) }
                 .map { SourcedVod(it, row.site) }
         }
         if (fromWall.isNotEmpty()) {
@@ -589,7 +589,7 @@ class AppState(private val context: Context) {
             val hits = runCatching {
                 searchLoader.search(targets, vod.name, limitPerSite = 12, timeoutMs = 12_000)
             }.getOrDefault(emptyList())
-            val same = hits.filter { Aggregator.sameFilm(vod.name, it.vod.name) }
+            val same = hits.filter { Aggregator.sameFilm(vod, it.vod) }
 
             // 命中项带着**这个站自己的 id**，必须用它替换墙上那条「瘦条目」：
             // 墙上那条的 id 往往只是别的站（豆瓣那种）的货架 id，拿它去问 detail 只会回空壳，
@@ -722,7 +722,7 @@ class AppState(private val context: Context) {
                 val hit = runCatching {
                     searchLoader.search(listOf(item.site), item.vod.name, limitPerSite = 3, timeoutMs = 10_000)
                 }.getOrDefault(emptyList())
-                    .filter { Aggregator.sameFilm(item.vod.name, it.vod.name) }
+                    .filter { Aggregator.sameFilm(item.vod, it.vod) }
                     .firstOrNull()
                 if (hit != null && hit.vod.id.isNotBlank() && hit.vod.id != item.vod.id) {
                     detail = runCatching { cms.detail(item.site, hit.vod.id) }.getOrNull() ?: detail

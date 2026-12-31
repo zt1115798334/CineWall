@@ -140,6 +140,9 @@ fun DetailScreen(state: AppState) {
         runCatching { primaryFocus.requestFocus() }
     }
 
+    // 详情页的滚动位置要做背景视差（见下），所以得先把它提出来
+    val scroll = rememberScrollState()
+
     BoxWithConstraints(Modifier.fillMaxSize().background(Bg)) {
         // 大屏（平板/电视）把信息块整体往下压一截，让上方留出"纯画面"，
         // 这是 Netflix 详情页最关键的构图：先给画面，再给字。手机横屏 360dp 高，压下去会挤掉选集，所以不压。
@@ -155,8 +158,12 @@ fun DetailScreen(state: AppState) {
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
+                    // 视差：内容往下翻时背景缓慢上移，露出画面别的部分。
+                    // 只放一张图的同一段 + 底部黑色渐变，滚到中段就"背景变纯黑"了。
+                    // 放大到 1.35 倍留出上下余量，滚到底时仍有图可看。
                     scaleX = zoom
-                    scaleY = zoom
+                    scaleY = zoom * 1.35f
+                    translationY = -scroll.value * 0.28f
                 }
                 .blur(if (hasBackdrop) 20.dp else 14.dp)
                 .alpha((if (hasBackdrop) 0.72f else 0.92f) * bgAlpha)
@@ -169,8 +176,10 @@ fun DetailScreen(state: AppState) {
                 Brush.verticalGradient(
                     colorStops = arrayOf(
                         0.00f to Color(0xB3000000),
-                        0.45f to Color(0x59101014),
-                        1.00f to Bg
+                        0.45f to Color(0x4D101014),
+                        // 底部不再直接压成纯黑：留一档能把画面压住、又没把图吃掉的黑，
+                        // 配合上面的视差，滚到简介区背景仍有画面（文字可读性靠这一档 + 横向渐变）
+                        1.00f to Color(0xE60A0A0C)
                     )
                 )
             )
@@ -191,7 +200,7 @@ fun DetailScreen(state: AppState) {
                 // 大屏限一下文案宽度，否则 2200px 的屏幕上简介会拉成一整行、读不动
                 .widthIn(max = 760.dp)
                 // 手机横屏只有 360dp 高，简介 + 收藏 + 线路 + 选集必然超出一屏，必须可滚（电视上一屏放得下，滚也不影响）
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 // 用绝对边距而不是百分比；整屏都是背景图，所以右边不再给海报留位置
                 .padding(
                     start = Ui.detailPadX, top = Ui.detailPadY, bottom = Ui.detailPadY,

@@ -277,6 +277,9 @@ private fun Header(state: AppState) {
         TextButton(onClick = { state.navigate(Screen.Library) }) {
             Text("收藏 · 历史", color = Gold, fontSize = 14.sp)
         }
+        TextButton(onClick = { state.navigate(Screen.Drive) }) {
+            Text("网盘", color = Gold, fontSize = 14.sp)
+        }
         TextButton(onClick = { state.navigate(Screen.Config) }) {
             Text("设置", color = Gold, fontSize = 14.sp)
         }

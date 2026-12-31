@@ -1,6 +1,9 @@
 package com.cinewall.tv.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
 import com.cinewall.tv.data.BuiltinSources
 import com.cinewall.tv.data.Decode
 import com.cinewall.tv.data.Store
@@ -42,9 +45,34 @@ import com.cinewall.tv.AppState
 import com.cinewall.tv.data.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import com.cinewall.tv.Screen
+
+/**
+ * 从用户挑的文件里认出「资源接口 / 增强服务」两个地址。
+ * 认三种东西：一行 URL 的纯文本、含 URL 键的 JSON、以及 App 自己导出的备份 JSON。
+ * 认不出就返回 null，由界面给出可读提示，不要静默什么都不发生。
+ */
+private fun parseConfigFile(text: String): Pair<String, String>? {
+    val t = text.trim()
+    if (t.isEmpty()) return null
+    if (t.startsWith("{")) {
+        val obj = runCatching { org.json.JSONObject(t) }.getOrNull()
+        if (obj != null) {
+            val config = listOf("configUrl", "config", "url", "api").firstNotNullOfOrNull { key ->
+                obj.optString(key).takeIf { it.startsWith("http", true) }
+            }
+            val server = listOf("serverUrl", "server").firstNotNullOfOrNull { key ->
+                obj.optString(key).takeIf { it.startsWith("http", true) }
+            }
+            if (config != null || server != null) return (config ?: "") to (server ?: "")
+        }
+    }
+    val line = t.lineSequence().map { it.trim() }.firstOrNull { it.startsWith("http", true) } ?: return null
+    return line to ""
+}
 
 /** 设置页「🏠 默认源」退回的地址：饭太硬的 TVBox 单仓接口。 */
 private const val DEFAULT_CONFIG = "http://www.xn--sss604efuw.cc/tv"
@@ -71,6 +99,29 @@ fun ConfigScreen(state: AppState) {
     var wallpaper by remember { mutableStateOf(state.wallpaperUrl) }
     var userAgent by remember { mutableStateOf(state.playerUserAgent) }
     var showHistory by remember { mutableStateOf(false) }
+    var importNote by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    // 电视/盒子上敲长地址基本不可行，FongMi 的地址弹窗里有「选择」按钮就是为这个：
+    // 从 U 盘/文件管理器挑一个 txt 或 json，直接把地址读进来。
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
+                    localCtx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull().orEmpty()
+            }
+            val parsed = parseConfigFile(text)
+            if (parsed == null) {
+                importNote = "没从文件里认出地址：支持「一行 URL」的 txt，或含 configUrl/serverUrl 的 JSON"
+            } else {
+                configUrl = parsed.first
+                serverUrl = parsed.second
+                state.saveConfig(configUrl, serverUrl)
+                importNote = "已从文件导入：${parsed.first}"
+            }
+        }
+    }
     var skipIntro by remember { mutableStateOf(Store.skipIntroSec(localCtx).toString()) }
     var skipOutro by remember { mutableStateOf(Store.skipOutroSec(localCtx).toString()) }
 
@@ -147,6 +198,9 @@ fun ConfigScreen(state: AppState) {
             TextButton(onClick = { configUrl = "http://192.168.1.11:18091/api/v1/tvbox/config" }) {
                 Text("填入 MediaFusion 示例", color = TextDim, fontSize = 13.sp)
             }
+            TextButton(onClick = { picker.launch(arrayOf("*/*")) }) {
+                Text("从文件导入", color = TextDim, fontSize = 13.sp)
+            }
             TextButton(onClick = {
                 configUrl = BuiltinSources.KEY_FOUR
                 state.saveConfig(BuiltinSources.KEY_FOUR, serverUrl)
@@ -156,6 +210,11 @@ fun ConfigScreen(state: AppState) {
             TextButton(onClick = { state.navigate(Screen.Wall) }) {
                 Text("返回影视墙", color = Gold, fontSize = 14.sp)
             }
+        }
+
+        if (importNote.isNotBlank()) {
+            Spacer(Modifier.height(4.dp))
+            Text(importNote, color = Color(0xFF9FB08A), fontSize = 12.sp)
         }
 
         // FongMi 地址行右侧那两个小按钮：🏠 回默认源、🕘 换回上次用过的地址。

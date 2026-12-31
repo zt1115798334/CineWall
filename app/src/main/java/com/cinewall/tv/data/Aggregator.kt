@@ -50,6 +50,21 @@ object Aggregator {
     }
 
     /**
+     * 同名 + 年份能对上，才算同一部片。
+     *
+     * 只比片名会出真事：「死神」在 A 站是 2004 的动画、在 B 站是 2026 的泰剧，
+     * 一并就把简介串成了「2026 泰国剧 CHANGE2561」，详情页直接错片。
+     * 两站都给了年份且不同 → 一定不是同一部；有一边没年份就退回只比片名（宁可合，不要漏）。
+     */
+    fun sameFilm(a: Vod, b: Vod): Boolean {
+        if (!sameFilm(a.name, b.name)) return false
+        val ya = a.year.trim().takeIf { it.isNotEmpty() && it != "0" }
+        val yb = b.year.trim().takeIf { it.isNotEmpty() && it != "0" }
+        if (ya != null && yb != null && ya != yb) return false
+        return true
+    }
+
+    /**
      * 把多源结果按「同一部片」聚成一个分组，组内按站点去重。
      * 顺序保持第一次出现的顺序，避免聚合后卡片乱跳。
      */
@@ -57,7 +72,7 @@ object Aggregator {
         val groups = ArrayList<MutableList<SourcedVod>>()
         items.forEach { item ->
             val hit = groups.firstOrNull { group ->
-                group.isNotEmpty() && sameFilm(group.first().vod.name, item.vod.name)
+                group.isNotEmpty() && sameFilm(group.first().vod, item.vod)
             }
             if (hit == null) groups.add(mutableListOf(item))
             else if (hit.none { it.site.key == item.site.key }) hit.add(item)
