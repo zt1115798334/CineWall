@@ -208,3 +208,68 @@ val epIdx = if (episode != null) episodeIndexState.intValue else 0
   暂停冻结、拖进度即时对齐；控制层收起后弹幕继续滚。
 - 弹幕时间轴 > 样例范围时（例如跳到 27 分钟看旧版 420 秒样例）会「一条都没有」，
   这是样例长度问题，不是渲染问题——已用覆盖 2 小时的新样例消除这个困惑。
+
+---
+
+## 八、0.29.2 / 0.29.3 网盘（AList）接入与「BAD_HTTP_STATUS」定位
+
+这一节对应「网盘」页从「只能列 WebDAV」到「AList 一键登录 + 列目录 + 起播」的过程，
+以及一个把「App 的 bug」和「NAS 上文件本身坏了」区分开的关键排障。
+
+### 1. 设置页只留一块网盘面板
+
+0.29.2 一开始在设置页又插了一块 `DrivePanel`，装到机器上才发现设置页本来就有
+「网盘凭证（可选）」和「网盘浏览（AList / WebDAV）」两块，重复面板已删掉，
+改为在「网盘浏览」块里补齐三件事：
+
+- `AList 地址` / `AList 账号` / `AList 密码` 三个输入框；
+- 「登录 AList」按钮：`DriveClient().alistLogin()` → `Store.saveAlistToken()` + `Store.saveAlistUrl()`，
+  登录成功把 token 直接回填到下面的「AList token」框，用户不用自己复制；
+- 「退出」清 token。
+
+### 2. 取文件用 `/d/` 而不是 `/p/`
+
+AList 的 `/api/fs/get` 返回的 `raw_url` 是 **预览形态 `/p/...`**（会走 AList 的预览/转码分支），
+播放器拿到的不是文件本体。改成：
+
+```kotlin
+val direct = raw.replaceFirst("/p/", "/d/")
+```
+
+`/d/` 才是「直接读文件」，`Range` 请求由 AList 透传给 NAS，`206 + Content-Range` 正常。
+
+### 3. 三层证据，把「播放器坏」和「文件坏」分开
+
+同一条 `/d/...?sign=...` 链接，我们同时看了三层：
+
+| 层 | 手段 | 结果 |
+| --- | --- | --- |
+| App 外 | Windows `curl -I` / `-r 0-1` / `-r <大偏移>` | HEAD 200 `video/x-matroska` 42705068032；`-r 0-1` 206；**`-r 47799633787-` 416** |
+| App 内 | `playStream()` 里同 URL 同 header 的 HEAD 探针（tag `CineWallPlayer`） | `preflight code=200 type=video/x-matroska len=42705068032` |
+| 播放器 | `OkHttpDataSource` 加 interceptor 打每次取流的真实状态码 | `stream http 200 range=null` → `stream http 416 range=bytes=47799633787-` |
+
+结论：**URL、签名、`Range` 支持、UA 全都没问题**，问题出在 ExoPlayer 读了 Matroska 的
+索引（Cues/SeekHead）后，去请求一个 **47.8 GB** 的偏移，而服务器上这个文件只有 **39.77 GB**
+（42,705,068,032 B）—— 索引指向的末尾超出了实际字节数，服务器只能回 416。
+
+这是「文件没下完 / 被截断」的典型特征，不是 App、也不是 AList 的锅：
+同一台 NAS、同一套代码，换成 `小丑2 - 双重妄想 (2024) 1080p EAC3.mkv`（8.53 GB）立刻正常起播，
+日志是 `stream http 200 range=null` → `stream http 206 range=bytes=9162899600-`（读尾部索引）
+→ `stream http 206 range=bytes=9467808-`，画面出 WB 片头。
+
+对应改动：
+
+- 取流从 `DefaultHttpDataSource`（底层 `HttpURLConnection`）换成
+  `androidx.media3:media3-datasource-okhttp` 的 `OkHttpDataSource.Factory`，
+  统一超时、跟随重定向、复用同一套请求头；
+- 保留 `preflight` HEAD 探针与 `stream http` 逐请求日志（tag `CineWallPlayer`），
+  以后遇到网络源问题，一眼能看出是 401/403/404/416 还是超时；
+- `onPlayerError` 对 `416` 给出人话提示：
+  「文件在服务器上不完整（索引指向的末尾超出了实际大小，通常是没下完/被截断），请重新下载该影片」，
+  不再把用户丢在 `ERROR_CODE_IO_BAD_HTTP_STATUS：Source error` 里反复点重试。
+
+### 4. 网盘页排序
+
+`DriveEntry` 增加 `mtime`，`parseTime()` 兼容 `2024-03-22T13:12:16+08:00` /
+`2024-03-22 13:12:16` / 纯时间戳三种写法；网盘页右上角循环按钮
+「按名称 → 按时间 → 按大小」，目录永远排在最前（和影视仓网盘页一致）。

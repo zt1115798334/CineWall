@@ -98,6 +98,10 @@ fun ConfigScreen(state: AppState) {
     var webdavUrl by remember { mutableStateOf(Store.webdavUrl(localCtx)) }
     var webdavUser by remember { mutableStateOf(Store.webdavUser(localCtx)) }
     var webdavPass by remember { mutableStateOf(Store.webdavPass(localCtx)) }
+    var alistUser by remember { mutableStateOf("admin") }
+    var alistPass by remember { mutableStateOf("") }
+    var alistNote by remember { mutableStateOf("") }
+    var alistLoginReq by remember { mutableStateOf(0) }
     var wallpaper by remember { mutableStateOf(state.wallpaperUrl) }
     var userAgent by remember { mutableStateOf(state.playerUserAgent) }
     var showHistory by remember { mutableStateOf(false) }
@@ -397,7 +401,7 @@ fun ConfigScreen(state: AppState) {
                 value = alistUrl,
                 onValueChange = { alistUrl = it },
                 singleLine = true,
-                label = { Text("AList 地址（可选，如 http://192.168.1.11:5244）") },
+                label = { Text("AList 地址（网盘浏览共用，如 http://192.168.1.11:5244）") },
                 modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(),
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = CardBg,
@@ -667,10 +671,93 @@ fun ConfigScreen(state: AppState) {
         Text("网盘浏览（AList / WebDAV）", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         Text(
-            "AList 的公开目录不用填 token，私有目录要先在 AList 里拿一个；WebDAV 只读浏览，不提供删除/上传。",
+            "AList 的公开目录不用登录直接能列；私有目录用下面的账号密码登录一次即可（App 会自己换 token 存起来，" +
+                "不用去网页里复制）。WebDAV 只读浏览，不提供删除/上传。",
             color = TextDim, fontSize = 12.sp
         )
         Spacer(Modifier.height(6.dp))
+        // 一键登录要拿到 token：AList 的 /api/auth/login 换 token 比让人去浏览器里翻 F12 靠谱。
+        LaunchedEffect(alistLoginReq) {
+            if (alistLoginReq <= 0) return@LaunchedEffect
+            alistNote = "登录中…"
+            val t = DriveClient().alistLogin(alistUrl, alistUser, alistPass)
+            if (t.isBlank()) {
+                alistNote = "登录失败：核对地址（要带端口）、账号、密码；公开目录不登录也能看"
+            } else {
+                alistToken = t
+                Store.saveAlistToken(localCtx, t)
+                Store.saveAlistUrl(localCtx, alistUrl)
+                alistNote = "已登录，token 已保存 —— 点「打开网盘」直接看"
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextField(
+                value = alistUrl,
+                onValueChange = { alistUrl = it },
+                singleLine = true,
+                label = { Text("AList 地址（带端口，如 http://192.168.3.26:5245）") },
+                modifier = Modifier.width(420.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+            TextField(
+                value = alistUser,
+                onValueChange = { alistUser = it },
+                singleLine = true,
+                label = { Text("AList 账号") },
+                modifier = Modifier.width(180.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+            TextField(
+                value = alistPass,
+                onValueChange = { alistPass = it },
+                singleLine = true,
+                label = { Text("AList 密码") },
+                modifier = Modifier.width(180.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+            Button(
+                onClick = {
+                    Store.saveAlistUrl(localCtx, alistUrl)
+                    alistLoginReq = alistLoginReq + 1
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+            ) { Text("登录 AList", fontSize = 13.sp) }
+            if (alistToken.isNotBlank()) {
+                TextButton(onClick = {
+                    alistToken = ""
+                    Store.saveAlistToken(localCtx, "")
+                    alistNote = "已清除 token"
+                }) { Text("退出", color = TextDim, fontSize = 12.sp) }
+            }
+            if (alistNote.isNotBlank()) {
+                Text(alistNote, color = Color(0xFF9FB08A), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             TextField(
                 value = alistToken,
@@ -861,8 +948,6 @@ fun ConfigScreen(state: AppState) {
 
         DataPanel(state)
 
-        DrivePanel()
-
         PlayExtrasPanel()
 
         DisplayPanel(state)
@@ -1034,97 +1119,6 @@ private fun DataPanel(state: AppState) {
  * 弹幕源用弹弹Play 公开接口（影视仓同款），这里只暴露「开关 + 字号 + 速度 + 行数 + 接口地址」；
  * 字幕翻译是外挂字幕的补充手段，目标语言给四档，翻译走公共端点，不需要账号。
  */
-/**
- * 网盘（AList / WebDAV）。
- *
- * 影视仓的「网盘」页本身不接各家网盘，而是外面挂一份 AList，把夸克/百度/阿里/115 都挂到 AList 上，
- * App 只当客户端。这里就是那一份「外面挂的 AList」：两处都留空时「网盘」页只是一句提示，
- * 填了就能直接浏览和播放，不影响影视墙。
- */
-@Composable
-private fun DrivePanel() {
-    val ctx = LocalContext.current
-    var alist by remember { mutableStateOf(Store.alistUrl(ctx)) }
-    var alUser by remember { mutableStateOf("admin") }
-    var alPass by remember { mutableStateOf("") }
-    var token by remember { mutableStateOf(Store.alistToken(ctx)) }
-    var dav by remember { mutableStateOf(Store.webdavUrl(ctx)) }
-    var davUser by remember { mutableStateOf(Store.webdavUser(ctx)) }
-    var davPass by remember { mutableStateOf(Store.webdavPass(ctx)) }
-    var note by remember { mutableStateOf("") }
-    var req by remember { mutableStateOf(0) }
-    LaunchedEffect(req) {
-        if (req <= 0) return@LaunchedEffect
-        note = "登录中…"
-        val t = DriveClient().alistLogin(alist, alUser, alPass)
-        if (t.isBlank()) {
-            note = "登录失败：核对地址、账号、密码（公开目录不必登录）"
-        } else {
-            token = t
-            Store.saveAlistToken(ctx, t)
-            note = "已登录：token 已保存，「网盘」页可以直接列目录"
-        }
-    }
-
-    Spacer(Modifier.height(18.dp))
-    Text("网盘（AList / WebDAV）", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-    Spacer(Modifier.height(4.dp))
-    Text(
-        "夸克/百度/阿里/115 不用逐个接：在外面挂一份 AList 把它们挂上去，这里填 AList 地址就行" +
-            "（影视仓也是这套路子）。AList 的公开目录不登录也能浏览；私有目录填账号密码登录一次即可。",
-        color = TextDim, fontSize = 11.sp
-    )
-    Spacer(Modifier.height(8.dp))
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-            value = alist, onValueChange = { alist = it }, singleLine = true,
-            label = { Text("AList 地址，如 http://192.168.3.26:5245", fontSize = 11.sp) },
-            modifier = Modifier.width(420.dp)
-        )
-        OutlinedTextField(
-            value = alUser, onValueChange = { alUser = it }, singleLine = true,
-            label = { Text("账号", fontSize = 11.sp) }, modifier = Modifier.width(150.dp)
-        )
-        OutlinedTextField(
-            value = alPass, onValueChange = { alPass = it }, singleLine = true,
-            label = { Text("密码", fontSize = 11.sp) }, modifier = Modifier.width(180.dp)
-        )
-        Button(
-            onClick = { Store.saveAlistUrl(ctx, alist); req = req + 1 },
-            colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
-        ) { Text("保存并登录", fontSize = 13.sp) }
-        if (token.isNotBlank()) {
-            TextButton(onClick = { Store.saveAlistToken(ctx, ""); token = ""; note = "已清除 token" }) {
-                Text("退出", color = TextDim, fontSize = 12.sp)
-            }
-        }
-    }
-    Spacer(Modifier.height(8.dp))
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
-            value = dav, onValueChange = { dav = it }, singleLine = true,
-            label = { Text("WebDAV 地址（含 http:// 与端口）", fontSize = 11.sp) },
-            modifier = Modifier.width(420.dp)
-        )
-        OutlinedTextField(
-            value = davUser, onValueChange = { davUser = it }, singleLine = true,
-            label = { Text("账号", fontSize = 11.sp) }, modifier = Modifier.width(150.dp)
-        )
-        OutlinedTextField(
-            value = davPass, onValueChange = { davPass = it }, singleLine = true,
-            label = { Text("密码", fontSize = 11.sp) }, modifier = Modifier.width(180.dp)
-        )
-        Button(
-            onClick = { Store.saveWebdav(ctx, dav, davUser, davPass); note = "WebDAV 已保存" },
-            colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
-        ) { Text("保存", fontSize = 13.sp) }
-    }
-    if (note.isNotBlank()) {
-        Spacer(Modifier.height(6.dp))
-        Text(note, color = Color(0xFF9FB08A), fontSize = 11.sp)
-    }
-}
-
 @Composable
 private fun PlayExtrasPanel() {
     val ctx = LocalContext.current

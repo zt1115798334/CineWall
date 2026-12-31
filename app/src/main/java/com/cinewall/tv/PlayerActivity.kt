@@ -249,7 +249,20 @@ class PlayerActivity : ComponentActivity() {
         player = exo
         exo.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                val message = "${error.errorCodeName}：${error.message.orEmpty().take(120)}"
+                val raw = error.message.orEmpty()
+                // 416 几乎都不是「网络不通」，而是这个文件本身不完整：Matroska 的索引（Cues）
+                // 指向的偏移超过了服务器上的实际字节数，取流就被拒。直接把原因写清楚，
+                // 免得用户以为是 App 或服务器坏了，一遍遍点重试。
+                val hint = when {
+                    raw.contains("416") ->
+                        "文件在服务器上不完整（索引指向的末尾超出了实际大小，通常是没下完/被截断），请重新下载该影片"
+                    error.errorCodeName == "ERROR_CODE_UNSPECIFIED" && raw.isBlank() ->
+                        "播放器内部错误"
+                    else -> null
+                }
+                val message = if (hint != null) hint
+                else "${error.errorCodeName}：${raw.take(120)}"
+                Log.i(TAG, "player error ${error.errorCodeName} ${raw.take(200)}")
                 errorText.value = message
                 recover(message)
             }
@@ -401,9 +414,24 @@ class PlayerActivity : ComponentActivity() {
         streamHeader = header
         // UA 走设置页（FongMi 的「User-Agent」项）：部分采集源会按 UA 拦流/降清晰度
         val ua = Store.playerUserAgent(this).ifBlank { UA }
-        val dataSource = DefaultHttpDataSource.Factory()
+        // 用 OkHttp 取流（与 AList 的登录/列目录同一个 HTTP 栈）：DefaultHttpDataSource 底层是
+        // HttpURLConnection，对 AList 带 sign 的长直链会 BAD_HTTP_STATUS，而同一个 URL 用 OkHttp
+        // 请求就是 200/206（已用 HEAD 探针验证过），所以这里换掉。
+        val okHttp = okhttp3.OkHttpClient.Builder()
+            // 取流请求逐个打日志：ExoPlayer 只给「BAD_HTTP_STATUS」，真实状态码得自己捞。
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val resp = chain.proceed(req)
+                Log.i(TAG, "stream http ${resp.code} range=${req.header("Range")} path=${req.url.encodedPath.takeLast(36)}")
+                resp
+            }
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        val dataSource = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(okHttp)
             .setUserAgent(ua)
-            .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(header)
         // ExoPlayer 靠后缀猜流类型，采集源的 HLS 地址常常没有 .m3u8，猜错就是 UnrecognizedInputFormat。
         // 这里按形态显式给 mimeType，再交给 DefaultMediaSourceFactory——
@@ -434,6 +462,20 @@ class PlayerActivity : ComponentActivity() {
         outroDone = false
         val beginAt = if (skipIntroMs > 0 && startMs < skipIntroMs) skipIntroMs else startMs
         if (beginAt > startMs && beginAt > 0) flashHint("已跳过片头 ${beginAt / 1000} 秒")
+        // 网盘/直链排障：ExoPlayer 报 BAD_HTTP_STATUS 时，先用同一个请求头做一次 HEAD 探针，
+        // 把真实状态码打进日志，免得只能看到「Source error」这种没信息量的结论。
+        runCatching {
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val builder = okhttp3.Request.Builder().url(url).head()
+                    header.forEach { (k, v) -> builder.header(k, v) }
+                    okhttp3.OkHttpClient.Builder().followRedirects(true).build()
+                        .newCall(builder.build()).execute().use { r ->
+                            Log.i(TAG, "preflight code=${r.code} type=${r.header("content-type")} len=${r.header("content-length")} url=$url")
+                        }
+                }.onFailure { Log.i(TAG, "preflight fail ${it.javaClass.simpleName}: ${it.message} url=$url") }
+            }
+        }
         exo.setMediaSource(source, beginAt.coerceAtLeast(0L))
         exo.prepare()
         exo.playWhenReady = true

@@ -19,8 +19,8 @@ android {
         // `UnsatisfiedLinkError: dlopen failed: library ".../cache/.wexlibxxx" not found`
         // （文件其实就在那儿，报 not found 是 linker 拒绝的说法）。降到 28 才允许从 data 目录加载。
         targetSdk = 28
-        versionCode = 61
-        versionName = "0.29.2"
+        versionCode = 62
+        versionName = "0.29.3"
     }
 
     buildFeatures {
@@ -120,4 +120,7 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.3.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.3.1")
     implementation("androidx.media3:media3-ui:1.3.1")
+    // 网盘/AList 的直链走 OkHttp 取流：DefaultHttpDataSource 走 HttpURLConnection，遇到
+    // AList 这种带 sign 的长 URL 会 BAD_HTTP_STATUS（同一个 URL 用 OkHttp 直接 200）。
+    implementation("androidx.media3:media3-datasource-okhttp:1.3.1")
 }

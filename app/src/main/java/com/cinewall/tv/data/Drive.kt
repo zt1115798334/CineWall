@@ -133,7 +133,11 @@ class DriveClient {
             }.getOrNull()
             val raw = text?.let { runCatching { JSONObject(it).optJSONObject("data")?.optString("raw_url") }.getOrNull() }
                 .orEmpty()
-            raw.ifBlank { "$root/d$path" }
+            // raw_url 有两种形态：`/d/` 是真文件，`/p/` 是 AList 的预览（有些版本返回 HTML 外壳，
+            // 播放器拿到直接 BAD_HTTP_STATUS）。统一换成 `/d/` 取文件本体，sign 参数两边通用。
+            val link = if (raw.startsWith(root)) raw.replaceFirst("/p/", "/d/") else raw
+            android.util.Log.i("cinewall", "alistLink path=$path got=${raw.take(120)} use=${link.take(160)}")
+            link.ifBlank { "$root/d$path" }
         }
 
     fun alistHeader(token: String): Map<String, String> = if (token.isBlank()) emptyMap() else mapOf()
