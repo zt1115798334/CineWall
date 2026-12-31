@@ -32,15 +32,15 @@ object PosterFiller {
     /**
      * @return 本轮补到的张数；补到的地址已经写进 [PosterStore]，调用方重新发一次墙即可生效。
      */
-    suspend fun fill(cms: CmsClient, missing: List<Vod>, sites: List<TvSite>): Int {
+    suspend fun fill(cms: CmsClient, missing: List<Pair<TvSite, Vod>>, sites: List<TvSite>): Int {
         val pool = sites.distinctBy { it.key }
         if (pool.isEmpty() || missing.isEmpty()) return 0
 
         val todo = missing
-            .filter { it.pic.isBlank() && it.name.isNotBlank() }
-            .distinctBy { Aggregator.nameKey(it.name) }
+            .filter { it.second.pic.isBlank() && it.second.name.isNotBlank() }
+            .distinctBy { Aggregator.nameKey(it.second.name) }
             .filter {
-                val key = Aggregator.nameKey(it.name)
+                val key = Aggregator.nameKey(it.second.name)
                 PosterStore.get(key).isBlank() && !PosterStore.isMiss(key)
             }
             .take(MAX_ITEMS)
@@ -50,11 +50,11 @@ object PosterFiller {
         val added = AtomicInteger(0)
 
         coroutineScope {
-            todo.map { vod ->
+            todo.map { (owner, vod) ->
                 async(Dispatchers.IO) {
                     gate.withPermit {
                         val key = Aggregator.nameKey(vod.name)
-                        val pic = lookup(cms, pool, vod.name)
+                        val pic = lookup(cms, owner, vod, pool)
                         if (pic.isNotBlank()) {
                             PosterStore.put(key, pic)
                             added.incrementAndGet()
@@ -68,7 +68,19 @@ object PosterFiller {
         return added.get()
     }
 
-    private suspend fun lookup(cms: CmsClient, sites: List<TvSite>, name: String): String {
+    /**
+     * 先问「它自己那个站」的详情：列表页为了轻量经常不带图，详情页却基本都有。
+     * 这一步命中率最高也最准（同一部片、同一个 id，不会认错）；
+     * 详情也空手，才拿片名去别的站搜。
+     */
+    private suspend fun lookup(cms: CmsClient, owner: TvSite, vod: Vod, sites: List<TvSite>): String {
+        if (vod.id.isNotBlank()) {
+            val detail = withTimeoutOrNull(PER_SEARCH_MS) {
+                runCatching { cms.detail(owner, vod.id) }.getOrNull()
+            }
+            if (detail != null && detail.pic.isNotBlank()) return detail.pic
+        }
+        val name = vod.name
         for (site in sites.take(SITES_PER_ITEM)) {
             val page = withTimeoutOrNull(PER_SEARCH_MS) {
                 runCatching { cms.search(site, name, 1) }.getOrNull()

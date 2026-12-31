@@ -1037,7 +1037,10 @@ class AppState(private val context: Context) {
     private fun schedulePosterFill() {
         if (posterRounds >= POSTER_ROUNDS_MAX) return
         if (posterJob?.isActive == true) return
-        val missing = wallSources.flatMap { it.items }.filter { it.pic.isBlank() }
+        // 带上「这张卡是从哪个站来的」：补图第一步就是回它自己站的详情页要 pic
+        val missing = wallSources
+            .flatMap { row -> row.items.map { vod -> row.site to vod } }
+            .filter { it.second.pic.isBlank() }
         if (missing.isEmpty()) return
         // 搜索要挑「本来就带图」的站去搜：覆盖率低的站连自己列表都没图，拿它搜等于原地打转
         val pool = wallSources
