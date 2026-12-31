@@ -283,7 +283,9 @@ fun DetailScreen(state: AppState) {
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = vod.content.ifBlank { "暂无简介" },
+                        // 这个源的 detail 经常只回空壳（简介为空），
+                        // 但选源页已经从别的站补到了剧情，直接借过来，别让用户看到"暂无简介"
+                        text = vod.content.ifBlank { state.aggVod?.content.orEmpty() }.ifBlank { "暂无简介" },
                         color = Color(0xFFC6C6D0),
                         fontSize = 13.sp,
                         lineHeight = 21.sp,
