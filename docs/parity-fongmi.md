@@ -157,3 +157,54 @@ HUD 显示 `源：【免费分享】 线路：暴风资源 1920×1080 219.5 Mbps
 - 首屏 14 张：**全部**是真海报；第二段（下滑 6 屏）21 张里只剩 2 张占位（此前同位置 9/12 占位）。
 - 状态栏：`346 部片 · 18 源 · 已刷新`。
 - 墙面音乐/教程类条目清零。
+
+## 八、0.29.1：弹幕链路真机打通
+
+0.29.0 把弹幕、字幕翻译、网盘排序写完了，但在小米平板5 Pro（HyperOS / Android 13）上
+一直「面板点不动、画面没弹幕」。这一轮把真机问题全部定位并修掉，弹幕已经能在平板上真实滚动。
+
+### 1. 三个真机 bug（和代码逻辑无关，全是窗口/手势层的坑）
+
+| 现象 | 根因 | 修法 |
+| --- | --- | --- |
+| 点「更多」面板根本不弹 | Compose `Dialog` 的窗口在 HyperOS 上被建起即移除（logcat `WindowManager: removeWindowToken: Attempted to remove non-existing token`） | 面板改成页面内 `Box` 浮层，不再开 Dialog 窗口 |
+| 底栏「暂停/更多」点了没反应（时间轴继续走） | 按钮落在 `y≈1424~1532`，距屏幕底（1564）仅 86px，进系统手势导航热区被先吃 | `BottomBar` 的 Column 加 `bottom = 56.dp` 留白，按钮上移到 `y≈1330~1438` |
+| 抽屉里「载入 / 重拉弹幕」点了没反应 | ①居中卡片 `heightIn(max=560.dp)` 限高，实测面板≈570dp，溢出区按钮可见但 hit test 收不到；②抽屉 Column 上用来吃空白点击的 `clickable` 拦截把子按钮点击吞掉 | 改成右侧抽屉（`CenterEnd` + `fillMaxHeight().width(600.dp)`，去掉限高），并删掉空白拦截 |
+
+**排障教训（关键）**：这三点里有两点一开始被误判成「按钮点了没反应」，实际是
+`adb logcat -d -t 400` 在播放页被 ExoPlayer/media codec 的巨量日志挤掉，看不到自己打的 tag。
+正确做法是 `adb logcat -d -s cinewall`（按 tag 过滤），一秒就能确认 onClick 到底有没有跑。
+
+### 2. 续播场景弹幕整体哑掉（真 bug）
+
+从「继续观看 / 历史」直接起播时，`PlayerActivity` 只拿到 URL + 进度，**没有 PlayerSession**，
+而 `loadDanmaku()` 第一行就是 `sessionState.value ?: return` —— 于是弹幕、源信息、线路列表
+在续播场景里全部静默失效（面板上「源：（）」空括号就是这个症状）。
+
+修法：对 session 缺失做兜底，片名用标题、集数按 0，续播也能按片名搜到弹幕：
+
+```kotlin
+val session = sessionState.value
+val episode = session?.line?.episodes?.getOrNull(episodeIndexState.intValue)
+val vodName = session?.vodName?.ifBlank { titleState.value }.orEmpty().ifBlank { titleState.value }
+val epName = episode?.name.orEmpty()
+val epIdx = if (episode != null) episodeIndexState.intValue else 0
+```
+
+### 3. 内置样例弹幕（弹幕源拿不到时的兜底观感）
+
+弹弹Play 的 `api/v2/search/episodes` 现在要 `X-AppId`/`X-AppSecret`，第三方播放器直连一律 403；
+用户第一次打开很可能「一条弹幕都没有」，会误以为功能没做。
+
+- 新增 `app/src/main/assets/danmu-sample.xml`：1200 条、每 6 秒一条、覆盖 0~7200 秒（2 小时），
+  随便拖到哪一段都有弹幕，用来验证字号/密度/速度/透明度这些设置是真生效的。
+- 播放页「更多」面板弹幕行加「样例弹幕」按钮 → `loadSampleDanmaku()` 直接解析 assets。
+- 弹幕仍然是三通道：①自填 xml/json 地址（最稳）②自定义接口模板 `{name}`/`{ep}` ③内置弹弹Play（403 时静默）。
+
+### 4. 真机验收（小米平板5 Pro，2560×1564）
+
+- `danTry vod=复仇者联盟5 TC ep= idx=0 sess=false` → `danLoaded:120` → `danSample:1200`
+- 截图确认：画面顶部出现白色描边弹幕（如「好安静的一段」），位置由播放进度驱动，
+  暂停冻结、拖进度即时对齐；控制层收起后弹幕继续滚。
+- 弹幕时间轴 > 样例范围时（例如跳到 27 分钟看旧版 420 秒样例）会「一条都没有」，
+  这是样例长度问题，不是渲染问题——已用覆盖 2 小时的新样例消除这个困惑。

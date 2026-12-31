@@ -24,13 +24,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -451,22 +454,52 @@ class PlayerActivity : ComponentActivity() {
             danNote.value = ""
             return
         }
-        val session = sessionState.value ?: return
-        val episode = session.line?.episodes?.getOrNull(episodeIndexState.intValue) ?: return
+        // 兜底：从历史/继续观看直接起播时没有 PlayerSession，也要能按标题搜弹幕，
+        // 否则「弹幕/线路/源信息」这些附加功能在续播场景里全部哑掉（真机上踩过）。
+        val session = sessionState.value
+        val episode = session?.line?.episodes?.getOrNull(episodeIndexState.intValue)
+        val vodName = session?.vodName?.ifBlank { titleState.value }.orEmpty().ifBlank { titleState.value }
+        val epName = episode?.name.orEmpty()
+        val epIdx = if (episode != null) episodeIndexState.intValue else 0
+        android.util.Log.i("cinewall", "danTry vod=$vodName ep=$epName idx=$epIdx sess=${session != null}")
         danNote.value = "弹幕加载中…"
         danJob = lifecycleScope.launch {
             val list = Danmaku.load(
-                session.vodName,
-                episode.name,
-                episodeIndexState.intValue,
+                vodName,
+                epName,
+                epIdx,
                 danApi,
                 danFile
             )
+            android.util.Log.i("cinewall", "danLoaded:${list.size} file=${danFile} api=${danApi}")
             danLines.value = list
             danNote.value = when {
                 list.isEmpty() -> "本集没找到弹幕：可在下面贴一个弹幕 xml/json 地址"
                 else -> "弹幕 ${list.size} 条"
             }
+        }
+    }
+
+    /**
+     * 载入内置样例弹幕（assets/danmu-sample.xml）。
+     *
+     * 用途：弹幕源普遍要 AppId/被墙，用户第一次打开很可能「一条都没有」，
+     * 这里给一个本地样例，用来确认弹幕开关、字号/透明度/速度这些设置是不是真生效，
+     * 也让用户一眼看到弹幕长什么样，不必先去找一个可用的 xml 地址。
+     */
+    private fun loadSampleDanmaku() {
+        val text = try {
+            assets.open("danmu-sample.xml").bufferedReader().use { it.readText() }
+        } catch (e: Exception) {
+            ""
+        }
+        val list = Danmaku.parse(text)
+        android.util.Log.i("cinewall", "danSample:${list.size}")
+        danLines.value = list
+        danNote.value = if (list.isEmpty()) "样例弹幕没读出来" else "样例弹幕 ${list.size} 条（本地演示）"
+        if (list.isNotEmpty() && !danOn.value) {
+            danOn.value = true
+            Store.saveDanmakuOn(this, true)
         }
     }
 
@@ -1036,6 +1069,7 @@ class PlayerActivity : ComponentActivity() {
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onTap = {
+                                android.util.Log.i("cinewall", "blankTap")
                                 showControls.value = !showControls.value
                                 lastInteract = System.currentTimeMillis()
                             },
@@ -1169,7 +1203,9 @@ class PlayerActivity : ComponentActivity() {
             Modifier
                 .fillMaxWidth()
                 .background(Brush.verticalGradient(listOf(Color(0x00000000), Color(0xE6000000))))
-                .padding(horizontal = 24.dp, vertical = 14.dp)
+                // 底部 56dp 让位：真机上按钮行原本压在系统手势条热区里，
+                // 手势区会先把触摸吃掉，表现就是「选集/倍速/更多 点了没反应」。
+                .padding(start = 24.dp, end = 24.dp, top = 14.dp, bottom = 56.dp)
         ) {
             Slider(
                 value = if (durMs.longValue > 0) (posMs.longValue.toFloat() / durMs.longValue).coerceIn(0f, 1f) else 0f,
@@ -1223,7 +1259,10 @@ class PlayerActivity : ComponentActivity() {
     @Composable
     private fun PlayerChip(label: String, onClick: () -> Unit) {
         OutlinedButton(
-            onClick = onClick,
+            onClick = {
+                android.util.Log.i("cinewall", "chipTap:$label")
+                onClick()
+            },
             border = BorderStroke(1.dp, Color(0x66FFFFFF)),
             shape = RoundedCornerShape(8.dp)
         ) {
@@ -1231,18 +1270,49 @@ class PlayerActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * 弹层外壳：用页面内浮层，不用 Compose `Dialog`。
+     *
+     * 为什么不用 Dialog：真机（HyperOS / 小米平板）上 Dialog 窗口刚建起来就被 WindowManager 移除
+     * （logcat 一串 `removeWindowToken: Attempted to remove non-existing token`），
+     * 表现就是「点选集/更多，什么都不弹」。改成 Box 浮层后行为完全可控，也省掉一层窗口动画。
+     */
+    /**
+     * 弹层外壳：右侧抽屉，不是居中小卡片。
+     *
+     * 三个坑都在真机上踩到过，这里一次规避：
+     * ① 不用 Compose `Dialog` —— HyperOS 上窗口建起来就被 WindowManager 移除，点了完全不弹；
+     *    ② 不居中 + 不限高 —— 居中小卡片用 heightIn 限高时内容会溢出到父边界之外，
+     *    溢出部分的按钮视觉上看得见、hit test 却点不到（「载入/重拉弹幕」点了没反应就是这个）；
+     * ③ 面板内部允许滚动，条目再多也不会撑出边界。
+     */
     @Composable
     private fun SheetShell(title: String, content: @Composable () -> Unit) {
-        Dialog(onDismissRequest = { sheet.value = null }) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0xB3000000))
+                // 点遮罩关闭
+                .pointerInput(Unit) { detectTapGestures { sheet.value = null } },
+            contentAlignment = Alignment.CenterEnd
+        ) {
             Column(
                 Modifier
-                    .background(Color(0xF0141414), RoundedCornerShape(14.dp))
-                    .padding(20.dp)
-                    .heightIn(max = 520.dp)
+                    .fillMaxHeight()
+                    .width(600.dp)
+                    .background(Color(0xF0141414))
+                    .padding(horizontal = 22.dp, vertical = 18.dp)
+                    .verticalScroll(rememberScrollState())
             ) {
-                Text(title, color = Color(0xFFF3C767), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(12.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, color = Color(0xFFF3C767), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { sheet.value = null }) {
+                        Text("完成", color = Color(0xFFF3C767), fontSize = 14.sp)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 content()
+                Spacer(Modifier.height(24.dp))
             }
         }
     }
@@ -1382,7 +1452,13 @@ class PlayerActivity : ComponentActivity() {
                     OutlinedButton(onClick = { toggleDanmaku() }) {
                         Text("弹幕：${if (danOn.value) "开" else "关"}", color = Color.White, fontSize = 13.sp)
                     }
-                    OutlinedButton(onClick = { if (danOn.value) loadDanmaku() }) {
+                    OutlinedButton(onClick = { loadSampleDanmaku() }) {
+                        Text("样例弹幕", color = Color(0xFFF3C767), fontSize = 13.sp)
+                    }
+                    OutlinedButton(onClick = {
+                        android.util.Log.i("cinewall", "danReloadTap")
+                        if (danOn.value) loadDanmaku()
+                    }) {
                         Text("重拉弹幕", color = Color.White, fontSize = 13.sp)
                     }
                     Text(
@@ -1406,6 +1482,7 @@ class PlayerActivity : ComponentActivity() {
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedButton(onClick = {
+                        android.util.Log.i("cinewall", "danLoadTap")
                         danFile = danInput.trim()
                         Store.saveDanmakuFile(this@PlayerActivity, danFile)
                         loadDanmaku()
