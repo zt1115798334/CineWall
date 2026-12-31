@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
@@ -50,12 +51,19 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UriUtil
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.cinewall.tv.data.Decode
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.upstream.BandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
@@ -70,6 +78,7 @@ import com.cinewall.tv.data.Library
 import com.cinewall.tv.data.ParseApi
 import com.cinewall.tv.data.PlayParser
 import com.cinewall.tv.data.PlayerSession
+import com.cinewall.tv.data.Store
 import com.cinewall.tv.data.Resolver
 import com.cinewall.tv.data.SessionSite
 import com.cinewall.tv.data.SessionSource
@@ -113,6 +122,8 @@ class PlayerActivity : ComponentActivity() {
     private val looping = mutableStateOf(false)
     /** 当前可切换的轨道（音轨/字幕）：ExoPlayer 解出轨道才有内容，点开弹层时读它。 */
     private val tracksState = mutableStateOf<Tracks?>(null)
+    /** 外挂字幕地址（srt/ass/vtt）：网盘片九成靠它，内嵌轨道常常是空的。 */
+    private val subtitleState = mutableStateOf(Store.subtitleUrl(this))
     private val scaleState = mutableIntStateOf(0)
     private val posMs = mutableLongStateOf(0L)
     private val durMs = mutableLongStateOf(0L)
@@ -123,6 +134,9 @@ class PlayerActivity : ComponentActivity() {
     private var parses: List<ParseApi> = emptyList()
     private var streamHeader: Map<String, String> = emptyMap()
 
+    /** 外部传进来的请求头（网盘 WebDAV 的 Basic Auth、直链的 Referer）：Drive/直播页用得上。 */
+    private var extraHeader: Map<String, String> = emptyMap()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -132,6 +146,7 @@ class PlayerActivity : ComponentActivity() {
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         entry = Library.entryFromJson(intent.getStringExtra(EXTRA_PROGRESS))
         parses = decodeParses(intent.getStringExtra(EXTRA_PARSES))
+        extraHeader = parseHeader(intent.getStringExtra(EXTRA_HEADER).orEmpty())
         val session = PlayerSession.fromJson(intent.getStringExtra(EXTRA_SESSION))
             .takeIf { it != null && (it.lines.isNotEmpty() || it.episode != null) }
         if (url.isBlank() && session?.episode == null) {
@@ -150,7 +165,11 @@ class PlayerActivity : ComponentActivity() {
                 bandwidthBps.longValue = bitrateEstimate
             }
         })
-        val exo = ExoPlayer.Builder(this).setBandwidthMeter(meter).build()
+        // 解码方式（设置里可切）：老盒子硬解 H.265 直接黑屏，用户能自己退到软解是刚需。
+        val renderers = DefaultRenderersFactory(this).setEnableDecoderFallback(true).also { factory ->
+            codecSelector(Decode.mode(this))?.let { factory.setMediaCodecSelector(it) }
+        }
+        val exo = ExoPlayer.Builder(this, renderers).setBandwidthMeter(meter).build()
         player = exo
         exo.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
@@ -173,8 +192,11 @@ class PlayerActivity : ComponentActivity() {
 
         val startMs = session?.startMs?.takeIf { it > 0 } ?: entry?.positionMs ?: 0L
         val startUrl = session?.episode?.url ?: url
-        if (startUrl.isNotBlank()) openEpisode(lineIndexState.intValue, episodeIndexState.intValue, startMs)
-        else errorText.value = "这条记录没有可用地址"
+        // 网盘/直播是「一个地址 + 一组请求头」，没有集数也没有站点，直接播
+        if (startUrl.isNotBlank()) {
+            if (session == null) openDirect(startUrl, startMs)
+            else openEpisode(lineIndexState.intValue, episodeIndexState.intValue, startMs)
+        } else errorText.value = "这条记录没有可用地址"
 
         startTicker()
         setContent { PlayerUi(exo) }
@@ -183,6 +205,17 @@ class PlayerActivity : ComponentActivity() {
     // ------------------------------------------------------------------ 播放
 
     /** 解析并起播某一集。解析链的全部结论都写进 [trailText]，失败时说清卡在哪一步。 */
+    /** 直链播放（网盘文件 / 直播频道）：不走 Resolver，也不再依赖收藏历史。 */
+    private fun openDirect(url: String, startMs: Long) {
+        titleState.value = titleState.value.ifBlank {
+            url.substringAfterLast('/').substringBefore('?').ifBlank { "直连播放" }
+        }
+        resolving.value = false
+        errorText.value = null
+        trailText.value = if (extraHeader.isEmpty()) "" else "带 ${extraHeader.keys.joinToString("、")} 请求头"
+        playStream(url, extraHeader, startMs.coerceAtLeast(0L))
+    }
+
     private fun openEpisode(lineIndex: Int, episodeIndex: Int, startMs: Long = 0L) {
         val session = sessionState.value
         val line = session?.lines?.getOrNull(lineIndex)
@@ -196,7 +229,7 @@ class PlayerActivity : ComponentActivity() {
         titleState.value = listOfNotNull(session?.vodName, episode.name)
             .joinToString(" ").ifBlank { titleState.value }
 
-        var header = session?.site?.header.orEmpty()
+        var header = session?.site?.header.orEmpty() + extraHeader
         resolving.value = true
         errorText.value = null
         trailText.value = ""
@@ -276,16 +309,28 @@ class PlayerActivity : ComponentActivity() {
             .setUserAgent(UA)
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(header)
-        val item = MediaItem.Builder().setUri(url).build()
         // ExoPlayer 靠后缀猜流类型，采集源的 HLS 地址常常没有 .m3u8，猜错就是 UnrecognizedInputFormat。
-        // 这里按形态直接建对应的 MediaSource，不让它猜。
+        // 这里按形态显式给 mimeType，再交给 DefaultMediaSourceFactory——
+        // 只有它会顺手把外挂字幕（subtitleConfigurations）合并成一个 MediaSource。
         val isHls = url.contains("m3u8", true) ||
             url.substringBefore('?').lowercase().let { it.endsWith(".m3u") || it.endsWith(".m3u8") }
-        val source: MediaSource = if (isHls) {
-            HlsMediaSource.Factory(dataSource).createMediaSource(item)
-        } else {
-            ProgressiveMediaSource.Factory(dataSource).createMediaSource(item)
+        val builder = MediaItem.Builder().setUri(url)
+        if (isHls) builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        subtitleState.value.trim().takeIf { it.startsWith("http", true) }?.let { sub ->
+            runCatching {
+                builder.setSubtitleConfigurations(
+                    listOf(
+                        MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(sub))
+                            .setMimeType(subtitleMime(sub))
+                            .setLanguage("zh")
+                            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                            .build()
+                    )
+                )
+            }
         }
+        val item = builder.build()
+        val source: MediaSource = DefaultMediaSourceFactory(dataSource).createMediaSource(item)
         exo.setMediaSource(source, startMs.coerceAtLeast(0L))
         exo.prepare()
         exo.playWhenReady = true
@@ -331,6 +376,44 @@ class PlayerActivity : ComponentActivity() {
     private fun switchLine(index: Int) {
         sheet.value = null
         openEpisode(index, 0, 0L)
+    }
+
+    /**
+     * 解码偏好：
+     *  - 自动 → 不干预，ExoPlayer 默认首选硬解、失败回退软解（`enableDecoderFallback`）；
+     *  - 优先硬解 → 只允许 hardware codec；
+     *  - 强制软解 → 只要 `softwareOnly` 的 codec（Android 自带的 c2.android.*，不需要 ffmpeg 扩展）。
+     * 过滤结果为空时退回完整列表，宁可硬解也别放不出画面。
+     */
+    private fun codecSelector(mode: Int): MediaCodecSelector? {
+        if (mode == Decode.AUTO) return null
+        val wantSoftware = mode == Decode.SW
+        return MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
+            val all = MediaCodecSelector.DEFAULT
+                .getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
+            val picked = all.filter { it.softwareOnly == wantSoftware }
+            picked.ifEmpty { all }
+        }
+    }
+
+    /** 外挂字幕按后缀选 mime：猜错就是「字幕文件解析失败」。 */
+    private fun subtitleMime(url: String): String {
+        val path = url.substringBefore('?').lowercase()
+        return when {
+            path.endsWith(".ass") || path.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+            path.endsWith(".vtt") -> MimeTypes.TEXT_VTT
+            path.endsWith(".ttml") || path.endsWith(".xml") -> MimeTypes.APPLICATION_TTML
+            else -> MimeTypes.APPLICATION_SUBRIP
+        }
+    }
+
+    /** 载入/清除外挂字幕：记到本地，然后从当前进度重开这一集（换字幕不丢进度）。 */
+    private fun applySubtitle(url: String) {
+        val clean = url.trim()
+        subtitleState.value = clean
+        Store.saveSubtitleUrl(this, clean)
+        sheet.value = null
+        openEpisode(lineIndexState.intValue, episodeIndexState.intValue, posMs.longValue)
     }
 
     /**
@@ -784,6 +867,36 @@ class PlayerActivity : ComponentActivity() {
                 TrackSection(tracksState.value, C.TRACK_TYPE_AUDIO)
                 TrackSection(tracksState.value, C.TRACK_TYPE_TEXT)
 
+                // 外挂字幕：内嵌轨道为空时（网盘片常见），这里贴一个 srt/ass 地址就能有字幕
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    if (subtitleState.value.isBlank()) "外挂字幕（可选）" else "外挂字幕：${subtitleState.value.take(60)}",
+                    color = Color(0xFFF3C767), fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+                var subInput by remember { mutableStateOf(if (subtitleState.value.isBlank()) "" else subtitleState.value) }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = subInput,
+                        onValueChange = { subInput = it },
+                        singleLine = true,
+                        placeholder = { Text("https://…/sub.srt 或 .ass", color = Color(0xFF7A7A7A), fontSize = 12.sp) },
+                        textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 12.sp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(onClick = { applySubtitle(subInput) }) {
+                        Text("载入", color = Color.White, fontSize = 13.sp)
+                    }
+                    if (subtitleState.value.isNotBlank()) {
+                        OutlinedButton(onClick = { applySubtitle("") }) {
+                            Text("清除", color = Color.White, fontSize = 13.sp)
+                        }
+                    }
+                }
+
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(onClick = {
@@ -873,6 +986,7 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_PROGRESS = "progress"
         const val EXTRA_SESSION = "session"
         const val EXTRA_PARSES = "parses"
+        const val EXTRA_HEADER = "header"
         private const val TAG = "CineWallPlayer"
         private const val UA =
             "Mozilla/5.0 (Linux; Android 13; SM-A536B) AppleWebKit/537.36 (KHTML, like Gecko) " +

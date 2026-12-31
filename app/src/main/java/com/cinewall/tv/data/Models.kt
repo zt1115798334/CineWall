@@ -16,7 +16,9 @@ data class TvSite(
     val ext: String = "",
     /** spider 包地址（去掉 `;md5;` 之后的部分）。 */
     val jarUrl: String = "",
-    val jarMd5: String = ""
+    val jarMd5: String = "",
+    /** 站点 `filters` 原始 JSON 文本：分类页的「地区/年份/类型」筛选条靠它。 */
+    val filtersText: String = ""
 ) {
     val isSpider: Boolean get() = spiderApi.isNotBlank()
 }

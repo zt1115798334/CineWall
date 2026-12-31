@@ -106,8 +106,21 @@ class CmsClient {
     suspend fun homeVideo(site: TvSite): CmsPage =
         if (site.isSpider) parseJson(SpiderRuntime.homeVideo(site)) else CmsPage()
 
-    suspend fun category(site: TvSite, typeId: String, page: Int): CmsPage =
-        page(site, mapOf("ac" to "detail", "t" to typeId, "pg" to page.toString()))
+    /**
+     * 分类页。`filter` 是筛选条选中项（`{"area":"大陆","year":"2024"}`）：
+     * HTTP CMS 走 `f=<json>`，spider 站在 dispatch 里转成 `extend`。
+     */
+    suspend fun category(
+        site: TvSite,
+        typeId: String,
+        page: Int,
+        filter: Map<String, String> = emptyMap()
+    ): CmsPage {
+        val params = mutableMapOf("ac" to "detail", "t" to typeId, "pg" to page.toString())
+        val f = Filters.toJson(filter)
+        if (f.isNotEmpty()) params["f"] = f
+        return page(site, params)
+    }
 
     suspend fun search(site: TvSite, keyword: String, page: Int): CmsPage =
         page(site, mapOf("wd" to keyword, "ac" to "detail", "pg" to page.toString()))

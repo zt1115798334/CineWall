@@ -26,7 +26,9 @@ data class SpiderSource(
     val spiderUrl: String,
     val md5: String,
     val ext: String,
-    val type: Int = 3
+    val type: Int = 3,
+    /** 站点级 `filters` 原始 JSON：spider 站的筛选条也要能显示。 */
+    val filtersText: String = ""
 )
 
 /**
@@ -324,7 +326,8 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
                 className = className,
                 spiderUrl = spiderUrl,
                 md5 = md5,
-                ext = ext
+                ext = ext,
+                filtersText = filtersText(site)
             )
         }
     }
@@ -362,6 +365,13 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             }
         }
 
+    /** TVBox 的 `filters` 是个对象（key=typeId），这里原样留下文本，分类页再按 typeId 拆。 */
+    private fun filtersText(o: JsonObject): String {
+        val node = o.get("filters") ?: return ""
+        if (!node.isJsonObject) return ""
+        return node.toString()
+    }
+
     private fun parseSites(obj: JsonObject): List<TvSite> =
         obj.arr("sites").mapNotNull { element ->
             if (!element.isJsonObject) return@mapNotNull null
@@ -383,7 +393,8 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
                 api = api,
                 type = type,
                 searchable = o.intOr("searchable", 1) != 0,
-                header = header
+                header = header,
+                filtersText = filtersText(o)
             )
         }
 

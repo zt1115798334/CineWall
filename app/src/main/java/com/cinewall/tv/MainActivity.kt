@@ -11,6 +11,8 @@ import com.cinewall.tv.ui.CategoryScreen
 import com.cinewall.tv.ui.CineWallTheme
 import com.cinewall.tv.ui.ConfigScreen
 import com.cinewall.tv.ui.DetailScreen
+import com.cinewall.tv.ui.DriveScreen
+import com.cinewall.tv.ui.LiveScreen
 import com.cinewall.tv.ui.LibraryScreen
 import com.cinewall.tv.ui.SearchScreen
 import com.cinewall.tv.ui.SourcesScreen
@@ -43,6 +45,8 @@ class MainActivity : ComponentActivity() {
                     Screen.Category -> CategoryScreen(state)
                     Screen.Search -> SearchScreen(state)
                     Screen.Library -> LibraryScreen(state)
+                    Screen.Drive -> DriveScreen(state)
+                    Screen.Live -> LiveScreen(state)
                 }
             }
         }

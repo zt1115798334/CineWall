@@ -314,8 +314,17 @@ object SpiderRuntime {
                 spider.detailContent(listOf(params.getValue("ids")))
             params.containsKey("wd") ->
                 spider.searchContent(params.getValue("wd"), false, pg)
-            params.containsKey("t") ->
-                spider.categoryContent(params.getValue("t"), pg, true, HashMap())
+            params.containsKey("t") -> {
+                // filters 选中项以 `f` 传进来（JSON），转成 CatVod 约定的 extend map。
+                val extend = HashMap<String, String>()
+                params["f"]?.takeIf { it.isNotBlank() }?.let { raw ->
+                    runCatching {
+                        val o = org.json.JSONObject(raw)
+                        o.keys().forEach { k -> extend[k] = o.optString(k) }
+                    }
+                }
+                spider.categoryContent(params.getValue("t"), pg, true, extend)
+            }
             else -> spider.homeContent(true)
         }
     }

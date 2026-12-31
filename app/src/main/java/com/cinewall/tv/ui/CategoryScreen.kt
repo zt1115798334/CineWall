@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import com.cinewall.tv.AppState
 import com.cinewall.tv.Screen
 import com.cinewall.tv.tag
+import com.cinewall.tv.data.Filters
 import com.cinewall.tv.data.VodClass
 import kotlinx.coroutines.delay
 
@@ -124,6 +125,38 @@ fun CategoryScreen(state: AppState) {
             ) {
                 items(classes) { cls ->
                     ClassPill(cls, state.browseClass?.typeId == cls.typeId) { state.selectClass(cls) }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        // 筛选条（影视仓分类页那排「地区/年份/类型」）：配置里带 filters 才出现
+        val filterGroups = state.browseFilterGroups
+        if (filterGroups.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = Ui.pagePad),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                filterGroups.forEach { group ->
+                    item {
+                        Text(group.name, color = TextDim, fontSize = 12.sp)
+                    }
+                    items(group.values, key = { "${group.key}|${it.v}" }) { value ->
+                        val picked = state.browseFilter[group.key]
+                        val selected = if (value.v.isBlank()) picked.isNullOrBlank() else picked == value.v
+                        Pill(value.n, selected = selected) { state.selectFilter(group.key, value.v) }
+                    }
+                }
+                val summary = Filters.summary(state.browseFilter)
+                item {
+                    TextButton(onClick = { state.clearFilters() }) {
+                        Text(
+                            text = if (summary.isEmpty()) "清除筛选" else "清除（$summary）",
+                            color = if (summary.isEmpty()) TextDim else Gold,
+                            fontSize = 12.sp
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))

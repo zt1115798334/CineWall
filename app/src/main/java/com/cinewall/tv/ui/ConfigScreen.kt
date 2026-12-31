@@ -2,6 +2,8 @@ package com.cinewall.tv.ui
 
 import androidx.activity.compose.BackHandler
 import com.cinewall.tv.data.BuiltinSources
+import com.cinewall.tv.data.Decode
+import com.cinewall.tv.data.Store
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.sp
 import com.cinewall.tv.AppState
 import com.cinewall.tv.Screen
@@ -45,6 +48,15 @@ fun ConfigScreen(state: AppState) {
     var quarkCookie by remember { mutableStateOf(state.quarkCookie) }
     var baiduBduss by remember { mutableStateOf(state.baiduBduss) }
     var alistUrl by remember { mutableStateOf(state.alistUrl) }
+
+    val localCtx = LocalContext.current
+    var decodeMode by remember { mutableStateOf(Store.decodeMode(localCtx)) }
+    var subtitleUrl by remember { mutableStateOf(Store.subtitleUrl(localCtx)) }
+    var liveUrl by remember { mutableStateOf(Store.liveUrl(localCtx)) }
+    var alistToken by remember { mutableStateOf(Store.alistToken(localCtx)) }
+    var webdavUrl by remember { mutableStateOf(Store.webdavUrl(localCtx)) }
+    var webdavUser by remember { mutableStateOf(Store.webdavUser(localCtx)) }
+    var webdavPass by remember { mutableStateOf(Store.webdavPass(localCtx)) }
 
     Column(
         Modifier
@@ -231,6 +243,172 @@ fun ConfigScreen(state: AppState) {
             ) { Text("登录夸克", fontSize = 13.sp) }
         }
 
+
+
+        Spacer(Modifier.height(18.dp))
+        Text("播放", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "老盒子播 H.265 黑屏时切「强制软解」：只用 Android 自带解码器，不增包体，4K 可能掉帧但不会黑屏。",
+            color = TextDim, fontSize = 12.sp
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Pill(Decode.label(Decode.AUTO), selected = decodeMode == Decode.AUTO) {
+                decodeMode = Decode.AUTO
+                Store.saveDecodeMode(localCtx, Decode.AUTO)
+            }
+            Pill(Decode.label(Decode.HW), selected = decodeMode == Decode.HW) {
+                decodeMode = Decode.HW
+                Store.saveDecodeMode(localCtx, Decode.HW)
+            }
+            Pill(Decode.label(Decode.SW), selected = decodeMode == Decode.SW) {
+                decodeMode = Decode.SW
+                Store.saveDecodeMode(localCtx, Decode.SW)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextField(
+                value = subtitleUrl,
+                onValueChange = { subtitleUrl = it },
+                singleLine = true,
+                label = { Text("默认外挂字幕 srt/ass（可选）") },
+                modifier = Modifier.weight(1f),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+            TextField(
+                value = liveUrl,
+                onValueChange = { liveUrl = it },
+                singleLine = true,
+                label = { Text("直播源 m3u / txt") },
+                modifier = Modifier.weight(1f),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(
+                onClick = {
+                    Store.saveSubtitleUrl(localCtx, subtitleUrl)
+                    Store.saveLiveUrl(localCtx, liveUrl)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+            ) { Text("保存播放设置", fontSize = 13.sp) }
+            Button(
+                onClick = { state.navigate(Screen.Live) },
+                colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+            ) { Text("打开直播", fontSize = 13.sp) }
+            Text(
+                "字幕与直播源都立即生效；播放页「更多」里还能临时贴一条字幕。",
+                color = TextDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Text("网盘浏览（AList / WebDAV）", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "AList 的公开目录不用填 token，私有目录要先在 AList 里拿一个；WebDAV 只读浏览，不提供删除/上传。",
+            color = TextDim, fontSize = 12.sp
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextField(
+                value = alistToken,
+                onValueChange = { alistToken = it },
+                singleLine = true,
+                label = { Text("AList token（可留空）") },
+                modifier = Modifier.weight(1f),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+            TextField(
+                value = webdavUrl,
+                onValueChange = { webdavUrl = it },
+                singleLine = true,
+                label = { Text("WebDAV 地址（https://host/dav）") },
+                modifier = Modifier.weight(1f),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextField(
+                value = webdavUser,
+                onValueChange = { webdavUser = it },
+                singleLine = true,
+                label = { Text("账号") },
+                modifier = Modifier.width(160.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+            TextField(
+                value = webdavPass,
+                onValueChange = { webdavPass = it },
+                singleLine = true,
+                label = { Text("密码") },
+                modifier = Modifier.width(160.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+            Button(
+                onClick = {
+                    Store.saveAlistToken(localCtx, alistToken)
+                    Store.saveWebdav(localCtx, webdavUrl, webdavUser, webdavPass)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+            ) { Text("保存网盘", fontSize = 13.sp) }
+            Button(
+                onClick = { state.navigate(Screen.Drive) },
+                colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+            ) { Text("打开网盘", fontSize = 13.sp) }
+        }
 
         if (state.configNote.isNotBlank()) {
             Spacer(Modifier.height(10.dp))

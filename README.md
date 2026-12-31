@@ -6,7 +6,7 @@
 - 首屏就是横向多行海报墙，遥控器焦点放大、沉浸式详情背景；
 - 详情页直接给线路与选集，点开即播（Media3 ExoPlayer）。
 
-## 当前版本（v0.8.1）已实现
+## 已实现能力
 
 | 能力 | 说明 |
 | --- | --- |
@@ -34,6 +34,18 @@
 | **手机横屏紧凑档** | 归一后宽度 < 760dp 自动切紧凑布局（`ui/Responsive.kt` 的 `Ui` 尺寸令牌）：页面边距 40→16dp、横向卡片 158→100dp、栅格最小列宽 150→92dp、页头 26→19sp、详情主标题 30→20sp、详情海报 196→108dp；配置页与详情页改为可滚动，360dp 高度不再裁掉底部按钮 |
 | **显示环境调试面板** | 「资源设置」页底部显示：像素分辨率、系统 dp、密度、字体缩放、归一系数、可用 dp、当前档位；并有「强制紧凑布局」开关（持久化到 SharedPreferences），可在电视上直接预演手机横屏那一档，不必换设备 |
 | 分辨率适配 | 密度归一：部分 4K 盒子仍报 320dpi（dp 空间 1920×1080），`CineWallTheme` 按 dp 宽度把密度拉回 960dp 基准，720p/1080p/4K 视觉尺寸一致；系统栏走 edge-to-edge 隐藏；网格用 Adaptive、标题栏状态文字改 `weight + widthIn`，不再有固定 440/520dp 造成的窄屏裁切 |
+
+## 0.13 / 0.14 新增
+
+| 能力 | 说明 |
+| --- | --- |
+| release 签名 | `signingConfigs` 从 `local.properties` 的 `RELEASE_*` 读 keystore，release 包名 `com.cinewall.tv`；没配密钥时自动退回 debug 签名，不会编译不过 |
+| 音轨 / 字幕切换 | 播放页「更多」按 `Tracks.Group` 列音轨与内嵌字幕，`TrackSelectionOverride` 一键切换，`setTrackTypeDisabled` 关字幕，不重建播放器、不打断播放 |
+| 外挂字幕 | `MediaItem.SubtitleConfiguration` + `DefaultMediaSourceFactory`：srt/ass/vtt 按后缀推 mime，播放页可当场贴地址（换字幕保留进度），设置页存默认值 |
+| 解码方式 | 自动 / 优先硬解 / 强制软解三档（自定义 `MediaCodecSelector`）；软解走 Android 自带 `softwareOnly` codec，不引 ffmpeg 扩展、不增包体 |
+| 分类筛选 | 读配置里的 `filters`，分类页出「地区/年份/类型」胶囊；HTTP CMS 发 `f=<json>`，spider 站转成 `categoryContent` 的 `extend` |
+| 直播 | `LiveSource` 解 m3u 与 TVBox `#genre#` txt，分组胶囊 + 频道列表 + 点击播放（EPG 未做） |
+| 网盘浏览 | AList（`/api/fs/list` + `/api/fs/get`）与 WebDAV（`PROPFIND` + Basic Auth）只读浏览，视频文件直接丢给播放页（带请求头） |
 
 ## 分辨率与显示
 

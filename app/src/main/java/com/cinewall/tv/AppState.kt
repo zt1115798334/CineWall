@@ -14,6 +14,8 @@ import com.cinewall.tv.data.SpiderRuntime
 import com.cinewall.tv.data.SpiderSource
 import com.cinewall.tv.data.Episode
 import com.cinewall.tv.data.FavoriteEntry
+import com.cinewall.tv.data.FilterGroup
+import com.cinewall.tv.data.Filters
 import com.cinewall.tv.data.HistoryEntry
 import com.cinewall.tv.data.ImgProxy
 import com.cinewall.tv.data.Library
@@ -71,6 +73,12 @@ sealed interface Screen {
      * 影视墙/分类/搜索点进来的都是它；收藏与历史因为有确定线路，仍然直奔详情。
      */
     data object Sources : Screen
+
+    /** 「网盘」页：挂 AList / WebDAV 浏览并播放（对齐影视仓那一页）。 */
+    data object Drive : Screen
+
+    /** 直播页：m3u / txt 频道列表。 */
+    data object Live : Screen
 }
 
 /**
@@ -89,6 +97,8 @@ val Screen.tag: String
         Screen.Category -> "Category"
         Screen.Search -> "Search"
         Screen.Library -> "Library"
+        Screen.Drive -> "Drive"
+        Screen.Live -> "Live"
     }
 
 /**
@@ -433,6 +443,17 @@ class AppState(private val context: Context) {
     var browseLoading by mutableStateOf(false)
         private set
 
+    /** 分类筛选选中项（key=area，value=大陆）：HTTP CMS 发 `f=`，spider 传 extend。 */
+    var browseFilter by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    /** 当前分类可用的筛选维度（来自站点 `filters` 里这一 typeId 的部分）。 */
+    val browseFilterGroups: List<FilterGroup>
+        get() = Filters.parse(
+            browseSite?.filtersText.orEmpty(),
+            browseClass?.typeId.orEmpty()
+        )
+
     // ---------------------------------------------------------------- 搜索
 
     var searchQuery by mutableStateOf("")
@@ -561,7 +582,8 @@ class AppState(private val context: Context) {
                         spiderApi = src.className,
                         ext = src.ext,
                         jarUrl = src.spiderUrl,
-                        jarMd5 = src.md5
+                        jarMd5 = src.md5,
+                        filtersText = src.filtersText
                     )
                 }
 
@@ -721,6 +743,7 @@ class AppState(private val context: Context) {
 
     fun openCategory(site: TvSite) {
         browseSite = site
+        browseFilter = emptyMap()
         browseItems = emptyList()
         browsePage = 1
         browseHasMore = true
@@ -738,6 +761,28 @@ class AppState(private val context: Context) {
     fun selectClass(cls: VodClass) {
         if (browseClass?.typeId == cls.typeId) return
         browseClass = cls
+        // 换了分类，上一个分类的筛选维度不一定还成立，清掉重来（影视仓也是这么做的）
+        browseFilter = emptyMap()
+        browseItems = emptyList()
+        browsePage = 1
+        browseHasMore = true
+        loadCategoryPage(reset = true)
+    }
+
+    /** 点筛选条：同一个 key 再点一次同值 = 取消（等价于「全部」）。 */
+    fun selectFilter(key: String, value: String) {
+        val next = browseFilter.toMutableMap()
+        if (value.isBlank() || next[key] == value) next.remove(key) else next[key] = value
+        browseFilter = next
+        browseItems = emptyList()
+        browsePage = 1
+        browseHasMore = true
+        loadCategoryPage(reset = true)
+    }
+
+    fun clearFilters() {
+        if (browseFilter.isEmpty()) return
+        browseFilter = emptyMap()
         browseItems = emptyList()
         browsePage = 1
         browseHasMore = true
@@ -756,7 +801,9 @@ class AppState(private val context: Context) {
         scope.launch {
             browseLoading = true
             val nextPage = if (reset) 1 else browsePage + 1
-            val page = runCatching { cms.category(site, cls.typeId, nextPage) }.getOrNull()
+            val page = runCatching {
+                cms.category(site, cls.typeId, nextPage, browseFilter)
+            }.getOrNull()
             if (page == null || page.list.isEmpty()) {
                 browseHasMore = false
                 browseLoading = false

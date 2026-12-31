@@ -13,6 +13,13 @@ object Store {
     private const val KEY_BAIDU = "baidu_bduss"
     private const val KEY_ALIST = "alist_url"
     private const val KEY_HIST_LIMIT = "history_limit"
+    private const val KEY_DECODE = "decode_mode"
+    private const val KEY_SUBTITLE = "subtitle_url"
+    private const val KEY_LIVE = "live_url"
+    private const val KEY_WEBDAV = "webdav_url"
+    private const val KEY_WEBDAV_USER = "webdav_user"
+    private const val KEY_WEBDAV_PASS = "webdav_pass"
+    private const val KEY_ALIST_TOKEN = "alist_token"
 
     private fun sp(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -63,6 +70,48 @@ object Store {
 
     fun saveAlistUrl(context: Context, value: String) {
         sp(context).edit().putString(KEY_ALIST, value.trim()).apply()
+    }
+
+    /** 解码方式：0 自动（硬解失败回退软解）、1 优先硬解、2 强制软解。 */
+    fun decodeMode(context: Context): Int = sp(context).getInt(KEY_DECODE, 0)
+
+    fun saveDecodeMode(context: Context, value: Int) {
+        sp(context).edit().putInt(KEY_DECODE, value.coerceIn(0, 2)).apply()
+    }
+
+    /** 默认外挂字幕地址（srt/ass/vtt）：同一部剧常常一集一个地址，播放页可当场改。 */
+    fun subtitleUrl(context: Context): String = sp(context).getString(KEY_SUBTITLE, "").orEmpty()
+
+    fun saveSubtitleUrl(context: Context, value: String) {
+        sp(context).edit().putString(KEY_SUBTITLE, value.trim()).apply()
+    }
+
+    /** 直播源（m3u / txt）：电视端一半时间看直播，影视仓也有这一页。 */
+    fun liveUrl(context: Context): String = sp(context).getString(KEY_LIVE, "").orEmpty()
+
+    fun saveLiveUrl(context: Context, value: String) {
+        sp(context).edit().putString(KEY_LIVE, value.trim()).apply()
+    }
+
+    /** WebDAV 服务器（含协议头和端口），账号密码走 Basic Auth。 */
+    fun webdavUrl(context: Context): String = sp(context).getString(KEY_WEBDAV, "").orEmpty()
+
+    fun webdavUser(context: Context): String = sp(context).getString(KEY_WEBDAV_USER, "").orEmpty()
+
+    fun webdavPass(context: Context): String = sp(context).getString(KEY_WEBDAV_PASS, "").orEmpty()
+
+    fun saveWebdav(context: Context, url: String, user: String, pass: String) {
+        sp(context).edit()
+            .putString(KEY_WEBDAV, url.trim())
+            .putString(KEY_WEBDAV_USER, user.trim())
+            .putString(KEY_WEBDAV_PASS, pass).apply()
+    }
+
+    /** AList 的 API token：有它才能列私有目录（公开目录不需要）。 */
+    fun alistToken(context: Context): String = sp(context).getString(KEY_ALIST_TOKEN, "").orEmpty()
+
+    fun saveAlistToken(context: Context, value: String) {
+        sp(context).edit().putString(KEY_ALIST_TOKEN, value.trim()).apply()
     }
 
     /** 观看历史保留多少条：老电视存太多会拖慢进入「收藏 · 历史」页，所以做成可调。 */

@@ -95,9 +95,9 @@
 | 项目 | 为什么必须做 | 现状与建议 |
 |---|---|---|
 | ~~release 签名 + 混淆策略~~ | 已做（0.13.0） | `signingConfigs` 从 `local.properties` 的 `RELEASE_*` 读 keystore，release 用正式包名 `com.cinewall.tv`；R8 暂关（99 个加固 spider 靠反射 + 动态 dex，逐类 keep 成本高，等混淆规则补齐再开） |
-| ~~字幕 / 音轨~~ | 已做内嵌（0.13.0） | 播放页「更多」里按 `Tracks.Group` 列音轨与字幕，`TrackSelectionOverride` 切换、`setTrackTypeDisabled` 关字幕；**外挂 srt/ass 未做**，下一步接 `SubtitleConfiguration` |
-| **解码方式（硬/软）与渲染方式** | 老盒子硬解 H.265 会黑屏，这是 TVBox 用户最常见的投诉 | `DefaultRenderersFactory.setEnableDecoderFallback(true)` + 设置项；软解需要另带 ffmpeg 扩展，包体会涨 30MB |
-| **直播 + EPG** | 影视仓用户一半时间在看直播 | 需要 `m3u/txt` 直播源解析 + EPG XMLTV，工作量大，建议单独立项 |
-| **Drive（AList/WebDAV）** | 影视仓的「网盘」页就是挂 alist | 现在只做了分享链接直解；AList 有 HTTP API，接起来比自研网盘协议便宜 |
-| **分类筛选（`dialog_grid_filter`）** | 分类页只能按「类型」拉，不能筛地区/年份 | 依赖 CMS 的 `filters` 字段，`TvSite` 要带上 filters 才能传 `ext` 参数 |
+| ~~字幕 / 音轨~~ | 已完成（0.13.0 / 0.14.0） | 内嵌轨道走 `Tracks.Group` + `TrackSelectionOverride`；外挂 srt/ass/vtt 走 `MediaItem.SubtitleConfiguration`（`DefaultMediaSourceFactory` 合并，按后缀选 mime），播放页「更多」带地址输入框、设置页存默认值 |
+| ~~解码方式（硬/软）~~ | 已做（0.14.0） | `DefaultRenderersFactory.setEnableDecoderFallback(true)` + 自定义 `MediaCodecSelector`（自动/优先硬解/强制软解三档，软解用 Android 自带 `softwareOnly` codec，**不引 ffmpeg 扩展、不增包体**）；过滤为空自动退回完整列表 |
+| ~~直播~~ / EPG | 直播已做（0.14.0） | `LiveSource` 解析 m3u 与 TVBox `#genre#` txt，分组胶囊 + 频道列表 + 点击播放；**EPG（XMLTV 节目表）未做**——没有稳定节目源时编出来的表都是错的，先只做频道 |
+| ~~Drive（AList/WebDAV）~~ | 已做（0.14.0） | `DriveClient`：AList `POST /api/fs/list` + `/api/fs/get`（`raw_url` 缺失退回 `/d/` 直链）、WebDAV `PROPFIND`（Basic Auth，播放时经 `EXTRA_HEADER` 带头）；只读浏览，不做上传删除 |
+| ~~分类筛选（`dialog_grid_filter`）~~ | 已做（0.14.0） | `TvSite.filtersText` ← 配置里的 `filters`，`Filters.parse(filtersText, typeId)` 出「地区/年份/类型」胶囊；HTTP CMS 发 `f=<json>`，spider 站在 `categoryContent` 的第 4 个参数（`extend`）里收到 |
 | **在线字幕搜索 / 弹幕** | — | 主动不做：无稳定数据源，做了也是半残 |
