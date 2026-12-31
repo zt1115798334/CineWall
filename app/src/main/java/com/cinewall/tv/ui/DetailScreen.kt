@@ -180,7 +180,7 @@ fun DetailScreen(state: AppState) {
                 // widthIn 在外层才真的限得住宽度（先 fillMaxHeight 之后 widthIn 对宽度无约束，行会铺满屏）
                 // 大屏限一下文案宽度，否则 2200px 的屏幕上简介会拉成一整行、读不动
                 // 海报构图时右侧立着清晰海报，文案栏收窄，别压到画面上
-                .widthIn(max = if (posterMode && !Ui.compact) 560.dp else 760.dp)
+                .widthIn(max = if (posterMode && !Ui.compact) 620.dp else 760.dp)
                 .fillMaxHeight()
                 // 手机横屏只有 360dp 高，简介 + 收藏 + 线路 + 选集必然超出一屏，必须可滚（电视上一屏放得下，滚也不影响）
                 .verticalScroll(scroll)

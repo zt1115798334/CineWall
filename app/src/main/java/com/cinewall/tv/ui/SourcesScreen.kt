@@ -123,7 +123,7 @@ fun SourcesScreen(state: AppState) {
             Modifier
                 // widthIn 必须在外层：先 fillMaxSize 会把宽度钉死成满屏，后面的 widthIn 直接被忽略，
                 // 这正是之前"字压在海报上"的根因。
-                .widthIn(max = if (posterMode && !Ui.compact) 560.dp else 940.dp)
+                .widthIn(max = if (posterMode && !Ui.compact) 640.dp else 940.dp)
                 .fillMaxHeight()
                 .verticalScroll(rememberScrollState())
                 .padding(start = Ui.detailPadX, top = Ui.detailPadY, bottom = Ui.detailPadY, end = Ui.detailPadX)

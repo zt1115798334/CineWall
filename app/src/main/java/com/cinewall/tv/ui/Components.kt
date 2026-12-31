@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -154,22 +155,34 @@ fun Pill(text: String, selected: Boolean = false, modifier: Modifier = Modifier,
 @Composable
 fun PosterFallback(name: String, modifier: Modifier = Modifier) {
     val ch = name.trim().firstOrNull { !it.isWhitespace() }?.toString() ?: "·"
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(
                 androidx.compose.ui.graphics.Brush.verticalGradient(
-                    listOf(Color(0xFF1B1B22), Color(0xFF0E0E12))
+                    listOf(Color(0xFF1D1D25), Color(0xFF0C0C10))
                 )
             ),
         contentAlignment = Alignment.Center
     ) {
+        // 首字大小跟着容器走：墙上小卡片是小字，详情页那张大海报就是大字，
+        // 同一套占位在两种尺寸下都不会"I 一块黑底上浮着一个小点"。
+        val short = minOf(maxWidth, maxHeight).value
+        val fontSize = (short * 0.40f).coerceIn(22f, 92f)
         Text(
             text = ch,
-            color = Gold.copy(alpha = 0.30f),
-            fontSize = 44.sp,
+            color = Gold.copy(alpha = 0.52f),
+            fontSize = fontSize.sp,
             fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
         )
+        if (short > 260f) {
+            Text(
+                text = "暂无海报",
+                color = TextDim.copy(alpha = 0.55f),
+                fontSize = 12.sp,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp)
+            )
+        }
     }
 }
 
