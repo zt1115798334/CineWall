@@ -24,6 +24,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -100,12 +101,22 @@ fun WallScreen(state: AppState) {
                     rowRequests[index]?.let { runCatching { it.requestFocus() } }
                 }
 
+                // 滚到接近底部就自动续页：影视仓/FongMi 的首页是"无限下拉"，
+                // 用户不用去找按钮，滚到底自然有下一批货上来。
+                LaunchedEffect(listState) {
+                    snapshotFlow {
+                        val info = listState.layoutInfo
+                        (info.visibleItemsInfo.lastOrNull()?.index ?: -1) to info.totalItemsCount
+                    }.collect { (last, total) ->
+                        if (total > 0 && last >= total - 2) state.loadMoreWall()
+                    }
+                }
+
                 LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = Ui.pagePadY)
-                ) {
-                    if (state.history.isNotEmpty()) {
+                ) {                    if (state.history.isNotEmpty()) {
                         item(key = "history-title") {
                             Row(
                                 modifier = Modifier.padding(start = Ui.pagePad, top = 6.dp, bottom = 8.dp),
@@ -152,6 +163,12 @@ fun WallScreen(state: AppState) {
                                 }
                             }
                         }
+                    }
+
+                    // 墙底：影视仓/FongMi 首页那种「一直往下滚一直有货」的续页入口。
+                    // 滚到这里自动翻下一页，同时留一个可点的按钮兜底（遥控器焦点能落上去）。
+                    item(key = "wall-more") {
+                        WallMoreFooter(state)
                     }
                 }
             }
@@ -273,6 +290,44 @@ private fun HistoryGridRow(entries: List<HistoryEntry>, columns: Int, onOpen: (H
             ) { onOpen(entry) }
         }
         repeat((columns - entries.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
+    }
+}
+
+/**
+ * 墙底的续页条：滚到底会自动续（见上面 snapshotFlow），这里再留一个可聚焦的按钮，
+ * 遥控器用户也能手动续页 —— 电视上没有按钮就只剩"滚不动"，会以为墙到底了。
+ */
+@Composable
+private fun WallMoreFooter(state: AppState) {
+    val focus = remember { FocusRequester() }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Ui.pagePad, vertical = if (Ui.compact) 10.dp else 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = when {
+                state.wallLoadingMore -> "正在加载更多片…"
+                state.wallCanMore -> "下面还能继续加载"
+                else -> "已经到底了 · 共 ${state.rows.sumOf { it.items.size }} 部片"
+            },
+            color = TextDim,
+            fontSize = 13.sp
+        )
+        if (state.wallCanMore) {
+            Spacer(Modifier.height(6.dp))
+            TextButton(
+                onClick = { state.loadMoreWall() },
+                modifier = Modifier.focusRequester(focus)
+            ) {
+                Text(
+                    text = if (state.wallLoadingMore) "加载中…" else "加载更多（下一页）",
+                    color = Gold,
+                    fontSize = 14.sp
+                )
+            }
+        }
     }
 }
 

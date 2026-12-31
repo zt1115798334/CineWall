@@ -34,9 +34,10 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
 
         /**
          * spider 单站超时。实测正常站 0.1–4s，烂站 55–80s。
-         * 9s 砍掉：spider 内部是阻塞调用，超时只是不再等它，被砍的站在分类页/搜索里仍可用。
+         * 12s：比原来的 9s 宽一点 —— 每个站现在要多翻 1–4 页（见 [MAX_EXTRA_PAGE]），
+         * 卡在 9s 会把本来能出三四十部片的站砍成十几部。
          */
-        private const val SPIDER_TIMEOUT_MS = 9_000L
+        private const val SPIDER_TIMEOUT_MS = 12_000L
 
         /** 够 4 行后最多再等这么久就收尾，别让一两个烂站拖住整面墙。 */
         private const val GRACE_MS = 10_000L
@@ -55,6 +56,16 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
          */
         private const val SPIDER_CLASS_CARRIER = 2
 
+        /**
+         * 首页不够一屏时，顺着第一分类最多再翻几页。
+         *
+         * 影视仓/FongMi 首页之所以"片子很全"，不是因为它们的源比我们多，
+         * 而是它们会顺着同一个分类一路往下翻（一次 20 条，滚到底再拉）。
+         * 只取首页推荐流的话，一个站永远只有十几部，四个站去重后就是六十几部 ——
+         * 用户看到的正是"墙很空"。这里每个站补到 [perRow] 条为止。
+         */
+        private const val MAX_EXTRA_PAGE = 4
+
         private const val TAG = "WallLoader"
     }
 
@@ -64,7 +75,7 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
      */
     suspend fun build(
         sites: List<TvSite>,
-        perRow: Int = 18,
+        perRow: Int = 30,
         onRow: ((WallRow, Map<String, List<VodClass>>) -> Unit)? = null
     ): WallBuild = coroutineScope {
         val http = sites.filter { !it.isSpider }
@@ -147,7 +158,12 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
                 withTimeoutOrNull(timeout) { cms.homeVideo(site) }
             }.getOrNull()
             if (video != null && video.list.isNotEmpty()) {
-                return Probe(site, WallRow(site.name, site, video.list.take(perRow)), video.classes)
+                val filled = fillMore(site, video.list, video.classes, perRow, timeout)
+                return Probe(
+                    site,
+                    WallRow(site.name, site, filled.first.take(perRow), typeId = filled.second),
+                    video.classes
+                )
             }
         }
 
@@ -155,19 +171,66 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
         val resolved = home.second
         val page = home.first
         if (page.list.isNotEmpty()) {
-            return Probe(resolved, WallRow(site.name, resolved, page.list.take(perRow)), page.classes)
+            val filled = fillMore(resolved, page.list, page.classes, perRow, timeout)
+            return Probe(
+                resolved,
+                WallRow(site.name, resolved, filled.first.take(perRow), typeId = filled.second),
+                page.classes
+            )
         }
         val firstClass = page.classes.firstOrNull() ?: return Probe(resolved, null, page.classes)
         val sub = runCatching {
             withTimeoutOrNull(timeout) { cms.category(resolved, firstClass.typeId, 1) }
         }.getOrNull()
         if (sub == null || sub.list.isEmpty()) return Probe(resolved, null, page.classes)
+        val filled = fillMore(resolved, sub.list, page.classes, perRow, timeout)
         return Probe(
             resolved,
-            WallRow("${site.name} · ${firstClass.typeName}", resolved, sub.list.take(perRow)),
+            WallRow(
+                "${site.name} · ${firstClass.typeName}",
+                resolved,
+                filled.first.take(perRow),
+                typeId = firstClass.typeId
+            ),
             page.classes
         )
     }
+
+    /**
+     * 首页推荐不够一屏时，顺着第一分类继续翻页，直到凑够 [perRow] 或翻到 [MAX_EXTRA_PAGE]。
+     *
+     * 这一幕是「墙上的片比影视仓少」的根因：首页推荐流一个站只有十几条，
+     * 不翻页的话四个出片站去重后就五六十部。翻页之后同样的源能到两三百部。
+     * 返回「合并后的列表 + 这个分类的 typeId」，typeId 留给首页的「加载更多」继续翻。
+     */
+    private suspend fun fillMore(
+        site: TvSite,
+        base: List<Vod>,
+        classes: List<VodClass>,
+        perRow: Int,
+        timeout: Long
+    ): Pair<List<Vod>, String> {
+        val out = LinkedHashMap<String, Vod>()
+        base.forEach { out[aKey(it)] = it }
+        val typeId = classes.firstOrNull()?.typeId.orEmpty()
+        if (typeId.isBlank()) return out.values.toList() to ""
+        if (out.size >= perRow) return out.values.toList() to typeId
+
+        var page = 2
+        while (out.size < perRow && page <= MAX_EXTRA_PAGE) {
+            val more = runCatching {
+                withTimeoutOrNull(timeout) { cms.category(site, typeId, page) }
+            }.getOrNull()
+            val list = more?.list.orEmpty()
+            if (list.isEmpty()) break
+            list.forEach { out.putIfAbsent(aKey(it), it) }
+            page++
+        }
+        return out.values.toList() to typeId
+    }
+
+    /** 去重键：id 为空的老 CMS 用片名，否则同一部片会在翻页里重复出现。 */
+    private fun aKey(vod: Vod): String = vod.id.ifBlank { vod.name.trim() }
 
     private fun timeoutFor(site: TvSite): Long =
         if (site.isSpider) SPIDER_TIMEOUT_MS else HTTP_TIMEOUT_MS

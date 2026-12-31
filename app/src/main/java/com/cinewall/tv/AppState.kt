@@ -50,7 +50,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** 影视墙里最多铺几个 spider 站点：一个接口常有 99 个站，全铺会拖死电视。 */
-private const val SPIDER_WALL_MAX = 16
+private const val SPIDER_WALL_MAX = 24
 
 /**
  * 不出片、纯当壳子的 spider：配置中心（Wexconfig）和我的网盘（MyPan）首页没有影视数据。
@@ -60,7 +60,7 @@ private const val SPIDER_WALL_MAX = 16
 private val SPIDER_SKIP = setOf("Wexconfig", "MyPan")
 
 /** 首页聚合行最多摆多少部片（跨源去重后的容量，远超单源一屏的量）。 */
-private const val AGG_LIMIT = 200
+private const val AGG_LIMIT = 600
 
 /** 聚合墙每一行摆几张卡：再多就只剩横向滑，看不出「一面墙」。 */
 private const val WALL_ROW_SIZE = 12
@@ -205,6 +205,69 @@ class AppState(private val context: Context) {
      * 也没法在某源刷新回来后只替换那一行。落盘存的也是它，聚合行在启动时重算。
      */
     private var wallSources: List<WallRow> = emptyList()
+
+    /** 每个源已经翻到第几页（首页算 1）。「加载更多」从这里继续往下翻。 */
+    private var wallPage by mutableStateOf(1)
+
+    var wallLoadingMore by mutableStateOf(false)
+        private set
+
+    /** 还有源能翻出下一页吗：全都翻到底就收起「加载更多」。 */
+    var wallCanMore by mutableStateOf(true)
+        private set
+
+    /**
+     * 首页「加载更多」：让每个出片源顺着它自己的分类再翻一页。
+     *
+     * 这一条就是影视仓/FongMi 首页"片子很全"的真正机制 —— 它们的墙不是一次抓完的，
+     * 而是一屏一屏往下续（翻页 2、3、4…），所以越滚越多。CineWall 之前只抓首页那一页，
+     * 一个源十几部，四个源去重也就六十几部，看起来就很空。
+     */
+    fun loadMoreWall() {
+        if (wallLoadingMore || !wallCanMore) return
+        val base = wallSources.filter { !it.aggregate }
+        if (base.isEmpty()) return
+        wallLoadingMore = true
+        val nextPage = wallPage + 1
+        scope.launch {
+            val updated = LinkedHashMap<String, WallRow>()
+            var added = 0
+            val next = base.map { row ->
+                async(Dispatchers.IO) {
+                    val typeId = row.typeId.ifBlank {
+                        siteClasses[row.site.key]?.firstOrNull()?.typeId.orEmpty()
+                    }
+                    if (typeId.isBlank()) return@async row to emptyList<Vod>()
+                    val page = runCatching {
+                        withTimeoutOrNull(if (row.site.isSpider) 12_000L else 15_000L) {
+                            cms.category(row.site, typeId, nextPage)
+                        }
+                    }.getOrNull()
+                    row to page?.list.orEmpty()
+                }
+            }.awaitAll()
+            next.forEach { (row, more) ->
+                if (more.isEmpty()) return@forEach
+                val known = row.items.map { it.id.ifBlank { it.name } }.toHashSet()
+                val fresh = more.filter { known.add(it.id.ifBlank { it.name }) }
+                if (fresh.isEmpty()) return@forEach
+                added += fresh.size
+                updated[row.site.key] = row.copy(items = row.items + fresh)
+            }
+            if (added == 0) {
+                wallCanMore = false
+                status = status.replace("，可继续加载更多", "") + "（已翻到底）"
+            } else {
+                wallSources = wallSources.map { updated[it.site.key] ?: it }
+                wallPage = nextPage
+                rows = publishWall(wallSources)
+                status = "影视墙：${rows.sumOf { row -> row.items.size }} 部片" +
+                    "（已翻到第 $wallPage 页，可继续加载更多）"
+                withContext(Dispatchers.IO) { WallCache.save(context, wallSources) }
+            }
+            wallLoadingMore = false
+        }
+    }
 
     /** site.key -> 分类表，影视墙加载时顺带带回。 */
     var siteClasses by mutableStateOf<Map<String, List<VodClass>>>(emptyMap())
@@ -614,6 +677,10 @@ class AppState(private val context: Context) {
     }
 
     fun boot() {
+        // 每次启动都从第 1 页起：续页状态留在上一轮的内存里，跨启动复用会翻到空页。
+        wallPage = 1
+        wallCanMore = true
+        wallLoadingMore = false
         parses = decodeParses(Store.parsesJson(context))
         profiles = Store.profiles(context)
         if (Store.autoUpdateCheck(context)) checkUpdate(silent = true)

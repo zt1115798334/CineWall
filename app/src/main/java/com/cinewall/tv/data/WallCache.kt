@@ -51,6 +51,9 @@ object WallCache {
                     JSONObject()
                         .put("title", row.title)
                         .put("aggregate", row.aggregate)
+                        // typeId 要一起落盘：冷启动后首页「加载更多」靠它继续翻页，
+                        // 丢了就只能先等后台把首页重新抓一遍。
+                        .put("typeId", row.typeId)
                         .put("site", site)
                         .put("items", items)
                 )
@@ -106,7 +109,8 @@ object WallCache {
                     title = o.optString("title"),
                     site = site,
                     items = items,
-                    aggregate = o.optBoolean("aggregate", false)
+                    aggregate = o.optBoolean("aggregate", false),
+                    typeId = o.optString("typeId")
                 )
             }.filter { it.items.isNotEmpty() }
         }.getOrDefault(emptyList())
