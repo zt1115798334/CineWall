@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -216,7 +217,8 @@ fun LiveScreen(state: AppState) {
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(visible, key = { it.url + it.name }) { channel ->
+                // 同一路频道可能被多个源重复收录（url+name 完全相同），裸拼 key 会撞；带上下标兜住
+                itemsIndexed(visible, key = { i, c -> "$i|${c.url}" }) { _, channel ->
                     val now = guide.current(channel.name, nowMs)
                     ChannelRow(
                         channel = channel,

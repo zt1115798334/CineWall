@@ -85,7 +85,13 @@ data class WallRow(
     val site: TvSite,
     val items: List<Vod>,
     /** 置顶的「聚合」行：跨站同名合并过，卡片上的 sourceCount 才有意义。 */
-    val aggregate: Boolean = false
+    val aggregate: Boolean = false,
+    /**
+     * 行内唯一 id。聚合墙会按屏切成多段，每段的 site 与 title 都相同（续屏 title 还是空），
+     * 拿它们拼 Lazy key 必然撞车 —— 真机上表现为
+     * "Key \"sp_xxx|#0\" was already used" 直接崩。key 一律用这个。
+     */
+    val uid: String = ""
 )
 
 /** 跨站搜索/聚合后的条目：必须记住它来自哪个站点，详情与播放都要用。 */

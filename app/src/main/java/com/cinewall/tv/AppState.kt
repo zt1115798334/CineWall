@@ -927,9 +927,16 @@ class AppState(private val context: Context) {
         wallSources = rowsOnly
         val agg = Aggregator.aggregateRow(rowsOnly, limit = AGG_LIMIT) ?: return rowsOnly
         // 一行里横着塞 200 张卡既滑不到头也看不出内容：按屏切成多行铺成网格，
-        // 纵向滚动就是「整面影视墙」，标题只挂在第一行。
+        // 纵向滚动就是「整面影视墙」。
+        // 续屏的 title 置空（标题只挂在第一屏），但每段必须带 uid：
+        // 只靠 site.key/title 拼 Lazy key，多屏之间必然重复并抛
+        // "Key ... was already used"（真机 68 部即触发崩溃）。
         return agg.items.chunked(WALL_ROW_SIZE).mapIndexed { index, items ->
-            agg.copy(title = if (index == 0) agg.title else "", items = items)
+            agg.copy(
+                title = if (index == 0) agg.title else "",
+                uid = "${agg.site.key}#$index",
+                items = items
+            )
         }
     }
 

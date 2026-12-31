@@ -60,8 +60,9 @@ private fun wallColumns(maxWidth: Dp): Int {
 @Composable
 fun WallScreen(state: AppState) {
     val listState = rememberLazyListState()
-    // 每行第一张卡的 FocusRequester：从详情返回时把焦点还给「刚看的那一行」
-    val rowRequests = remember { mutableMapOf<String, FocusRequester>() }
+    // 每行第一张卡的 FocusRequester：从详情返回时把焦点还给「刚看的那一行」。
+    // 用行号而不是标题做键 —— 聚合墙会被切成多屏，多屏共用同一个标题。
+    val rowRequests = remember { mutableMapOf<Int, FocusRequester>() }
 
     Column(Modifier.fillMaxSize().background(Bg)) {
         Header(state)
@@ -96,7 +97,7 @@ fun WallScreen(state: AppState) {
                     runCatching { listState.scrollToItem(offset) }
                     delay(80)
                     // 无论是否带着返回目标，都要把焦点落下来：电视上没有焦点环等于遥控器失灵
-                    rowRequests[state.rows[index].title]?.let { runCatching { it.requestFocus() } }
+                    rowRequests[index]?.let { runCatching { it.requestFocus() } }
                 }
 
                 LazyColumn(
@@ -122,8 +123,10 @@ fun WallScreen(state: AppState) {
 
                     state.rows.forEachIndexed { rowIndex, row ->
                         val chunks = rowChunks.getOrNull(rowIndex).orEmpty()
-                        val firstCard = rowRequests.getOrPut(row.title) { FocusRequester() }
-                        itemsIndexed(chunks, key = { ci, _ -> "${row.site.key}|${row.title}#$ci" }) { ci, chunk ->
+                        val firstCard = rowRequests.getOrPut(rowIndex) { FocusRequester() }
+                        // key 一律走 uid（+行号兜底）：聚合行切成多屏后 site/title 完全相同
+                        val rowUid = row.uid.ifBlank { "row$rowIndex|${row.site.key}|${row.title}" }
+                        itemsIndexed(chunks, key = { ci, _ -> "$rowUid#$ci" }) { ci, chunk ->
                             Column(Modifier.fillMaxWidth()) {
                                 // 标题只挂在这一屏（第一个 chunk）上，后续续屏直接接着排片
                                 if (ci == 0 && row.title.isNotBlank()) {
