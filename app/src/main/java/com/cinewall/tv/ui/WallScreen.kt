@@ -2,6 +2,7 @@ package com.cinewall.tv.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,7 +23,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,33 +30,36 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cinewall.tv.AppState
 import com.cinewall.tv.Screen
 import com.cinewall.tv.tag
+import com.cinewall.tv.data.HistoryEntry
 import com.cinewall.tv.data.Vod
-import com.cinewall.tv.data.WallRow
 import kotlinx.coroutines.delay
+
+/** 卡片之间的横向间隙，列数计算与 Row 布局必须用同一个值。 */
+private val CardGap = 12.dp
+
+/**
+ * 影视墙的列数：按当前可用宽度算出「一屏能排下几张」。
+ * 这里不再有横向滚动——一行就是一屏，多出来的片落到下一行（纵向继续），
+ * 所以列数是整面墙的核心参数，放大字体/换屏幕都会重算。
+ */
+@Composable
+private fun wallColumns(maxWidth: Dp): Int {
+    val usable = (maxWidth - Ui.pagePad * 2).coerceAtLeast(CardGap)
+    val cols = ((usable + CardGap) / (Ui.wallMin + CardGap)).toInt()
+    return cols.coerceIn(2, 9)
+}
 
 @Composable
 fun WallScreen(state: AppState) {
     val listState = rememberLazyListState()
     // 每行第一张卡的 FocusRequester：从详情返回时把焦点还给「刚看的那一行」
     val rowRequests = remember { mutableMapOf<String, FocusRequester>() }
-
-    LaunchedEffect(state.rows.size) {
-        if (state.rows.isEmpty()) return@LaunchedEffect
-        val target = state.takeFocus(Screen.Wall.tag)
-        val index = state.rows.indexOfFirst { it.title == target?.rowKey }
-            .takeIf { it >= 0 } ?: 0
-        // 「继续观看」占两个 item（标题 + 行），所以真实行号要加偏移
-        val offset = if (state.history.isNotEmpty()) 2 else 0
-        runCatching { listState.scrollToItem(offset + index) }
-        delay(80)
-        // 无论是否带着返回目标，都要把焦点落下来：电视上没有焦点环等于遥控器失灵
-        rowRequests[state.rows[index].title]?.let { runCatching { it.requestFocus() } }
-    }
 
     Column(Modifier.fillMaxSize().background(Bg)) {
         Header(state)
@@ -85,42 +88,77 @@ fun WallScreen(state: AppState) {
         if (state.rows.isEmpty() && state.history.isEmpty()) {
             EmptyWall(state)
         } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = Ui.pagePad)
-            ) {
-                if (state.history.isNotEmpty()) {
-                    item {
-                        Row(
-                            modifier = Modifier.padding(start = Ui.pagePad, top = 6.dp, bottom = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("继续观看", color = Gold, fontSize = if (Ui.compact) 15.sp else 18.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.width(10.dp))
-                            Text("${state.history.size} 条", color = TextDim, fontSize = 12.sp)
-                        }
-                    }
-                    item {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = Ui.pagePad),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            items(state.history) { entry ->
-                                PosterCard(
-                                    vod = entry.toVod().copy(remarks = entry.progressText()),
-                                    width = Ui.rowCard
-                                ) { state.resume(entry) }
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val columns = wallColumns(maxWidth)
+                // 先按列数把每行的片切成「一屏一份」：每个 chunk 就是屏幕上的一行卡片
+                val historyChunks = remember(state.history, columns) { state.history.chunked(columns) }
+                val rowChunks = remember(state.rows, columns) { state.rows.map { it.items.chunked(columns) } }
+
+                LaunchedEffect(state.rows.size, columns) {
+                    if (state.rows.isEmpty()) return@LaunchedEffect
+                    val target = state.takeFocus(Screen.Wall.tag)
+                    val index = state.rows.indexOfFirst { it.title == target?.rowKey }
+                        .takeIf { it >= 0 } ?: 0
+                    // 行不再是一个 item 而是一屏一个 item，偏移要按 chunk 数累加
+                    var offset = 0
+                    if (state.history.isNotEmpty()) offset += 1 + historyChunks.size
+                    for (i in 0 until index) offset += rowChunks.getOrNull(i)?.size ?: 0
+                    runCatching { listState.scrollToItem(offset) }
+                    delay(80)
+                    // 无论是否带着返回目标，都要把焦点落下来：电视上没有焦点环等于遥控器失灵
+                    rowRequests[state.rows[index].title]?.let { runCatching { it.requestFocus() } }
+                }
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(bottom = Ui.pagePadY)
+                ) {
+                    if (state.history.isNotEmpty()) {
+                        item(key = "history-title") {
+                            Row(
+                                modifier = Modifier.padding(start = Ui.pagePad, top = 6.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("继续观看", color = Gold, fontSize = if (Ui.compact) 15.sp else 18.sp, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.width(10.dp))
+                                Text("${state.history.size} 条", color = TextDim, fontSize = 12.sp)
                             }
                         }
+                        itemsIndexed(historyChunks, key = { i, _ -> "history-$i" }) { _, chunk ->
+                            HistoryGridRow(chunk, columns) { entry -> state.resume(entry) }
+                        }
                     }
-                }
-                items(state.rows) { row ->
-                    val firstCard = remember(row.title) { FocusRequester() }
-                    SideEffect { rowRequests[row.title] = firstCard }
-                    WallRowBlock(row, firstCardFocus = firstCard) { vod ->
-                        // 影视仓的动线：点片先进「这部片在哪些源」，选源后才进详情看剧集
-                        state.openSources(vod, row.site, rowKey = row.title, origin = Screen.Wall)
+
+                    state.rows.forEachIndexed { rowIndex, row ->
+                        val chunks = rowChunks.getOrNull(rowIndex).orEmpty()
+                        val firstCard = rowRequests.getOrPut(row.title) { FocusRequester() }
+                        itemsIndexed(chunks, key = { ci, _ -> "${row.site.key}|${row.title}#$ci" }) { ci, chunk ->
+                            Column(Modifier.fillMaxWidth()) {
+                                // 标题只挂在这一屏（第一个 chunk）上，后续续屏直接接着排片
+                                if (ci == 0 && row.title.isNotBlank()) {
+                                    Row(
+                                        modifier = Modifier.padding(start = Ui.pagePad, top = 10.dp, bottom = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            row.title,
+                                            color = TextMain,
+                                            fontSize = if (Ui.compact) 15.sp else 18.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                                // 影视仓的动线：点片先进「这部片在哪些源」，选源后才进详情看剧集
+                                GridRow(
+                                    items = chunk,
+                                    columns = columns,
+                                    firstFocus = if (ci == 0) firstCard else null
+                                ) { vod ->
+                                    state.openSources(vod, row.site, rowKey = row.title, origin = Screen.Wall)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -186,30 +224,50 @@ private fun EmptyWall(state: AppState) {
     }
 }
 
+/**
+ * 一屏一行：卡片均分整行宽度，不满一屏时用等宽空白补齐，
+ * 保证每行左边缘对齐、上下两行的卡片宽度完全一致（不会因为片数不同而变宽变窄）。
+ */
 @Composable
-private fun WallRowBlock(row: WallRow, firstCardFocus: FocusRequester, onOpen: (Vod) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-        // 聚合墙按屏切成多行铺成网格，续行不重复挂标题（只留第一行的「全部影片 · N 部」）。
-        if (row.title.isNotBlank()) {
-            Row(
-                modifier = Modifier.padding(start = Ui.pagePad, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // 标题里已经写了总片数，不再挂「本行 N 部」——聚合墙的行只是分屏切片，
-                // 标 12 部会让人以为这面墙只有 12 部。
-                Text(row.title, color = TextMain, fontSize = if (Ui.compact) 15.sp else 18.sp, fontWeight = FontWeight.SemiBold)
-            }
+private fun GridRow(
+    items: List<Vod>,
+    columns: Int,
+    firstFocus: FocusRequester?,
+    onOpen: (Vod) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Ui.pagePad, vertical = if (Ui.compact) 5.dp else 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(CardGap)
+    ) {
+        items.forEachIndexed { index, vod ->
+            val cell = Modifier.weight(1f)
+            PosterCard(
+                vod = vod,
+                modifier = if (index == 0 && firstFocus != null) cell.focusRequester(firstFocus) else cell,
+                width = null
+            ) { onOpen(vod) }
         }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = Ui.pagePad),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            itemsIndexed(row.items) { index, vod ->
-                PosterCard(
-                    vod = vod,
-                    modifier = if (index == 0) Modifier.focusRequester(firstCardFocus) else Modifier
-                ) { onOpen(vod) }
-            }
+        repeat((columns - items.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
+    }
+}
+
+@Composable
+private fun HistoryGridRow(entries: List<HistoryEntry>, columns: Int, onOpen: (HistoryEntry) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Ui.pagePad, vertical = if (Ui.compact) 4.dp else 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(CardGap)
+    ) {
+        entries.forEach { entry ->
+            PosterCard(
+                vod = entry.toVod().copy(remarks = entry.progressText()),
+                modifier = Modifier.weight(1f),
+                width = null
+            ) { onOpen(entry) }
         }
+        repeat((columns - entries.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
     }
 }

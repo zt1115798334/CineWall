@@ -62,6 +62,11 @@ object Ui {
     val rowCard: Dp @Composable get() = if (compact) 100.dp else 158.dp
     /** 栅格最小列宽（Adaptive 用它决定列数）。 */
     val gridMin: Dp @Composable get() = if (compact) 92.dp else 150.dp
+    /**
+     * 影视墙的最小列宽：首页一行要正好铺满一屏（不再横向滚动），
+     * 用比栅格页更小的值换列数——平板/电视一屏排 7 张左右，纵向大约能看到两行半。
+     */
+    val wallMin: Dp @Composable get() = if (compact) 84.dp else 112.dp
     /** 页头标题字号。 */
     val headerSp: TextUnit @Composable get() = if (compact) 19.sp else 26.sp
     /** 详情页主标题字号。 */
