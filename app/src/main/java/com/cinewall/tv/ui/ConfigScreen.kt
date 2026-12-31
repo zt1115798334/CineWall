@@ -490,6 +490,10 @@ fun ConfigScreen(state: AppState) {
                 if (state.dohEnabled) "DoH：开" else "DoH：关",
                 selected = state.dohEnabled
             ) { state.toggleDoh() }
+            Pill(
+                if (state.builtinParse) "内置兜底解析：开" else "内置兜底解析：关",
+                selected = state.builtinParse
+            ) { state.toggleBuiltinParse() }
             Text(
                 "引擎/缓冲/后台播放改完直接对下一次起播生效。",
                 color = TextDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis

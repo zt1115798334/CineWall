@@ -39,6 +39,7 @@ object Store {
     private const val KEY_BUFFER = "buffer_scale"
     private const val KEY_AD_SKIP = "smart_ad_skip"
     private const val KEY_DOH = "doh_enabled"
+    private const val KEY_BUILTIN_PARSE = "builtin_parse"
     private const val KEY_CONFIG_HIST = "config_history"
     private const val KEY_DISABLED_SITES = "disabled_sites"
 
@@ -331,6 +332,17 @@ object Store {
 
     fun saveDohEnabled(context: Context, value: Boolean) {
         sp(context).edit().putBoolean(KEY_DOH, value).apply()
+    }
+
+    /**
+     * 内置兜底解析：配置里那几条 `parses` 全部无结果时（饭太硬这类配置很常见，
+     * 公共解析站经常整批挂掉），再拿一批内置的通用解析接口并发试一次。
+     * 默认开 —— 它只在「配置的解析全失败」之后才跑，不影响正常起播速度。
+     */
+    fun builtinParse(context: Context): Boolean = sp(context).getBoolean(KEY_BUILTIN_PARSE, true)
+
+    fun saveBuiltinParse(context: Context, value: Boolean) {
+        sp(context).edit().putBoolean(KEY_BUILTIN_PARSE, value).apply()
     }
 
     /** 资源接口历史：FongMi 地址行上那个「🕘」按钮，点开就是这些。 */

@@ -151,6 +151,8 @@ class PlayerActivity : ComponentActivity() {
     private val autoFallback = mutableStateOf(true)
     /** 这一集已经自动救过几次：到 3 次就停手，避免在坏源之间无限打转。 */
     private var rescueCount = 0
+    /** 已经自动试过的线路下标：换线路时跳过它们，别在同一条死线路上来回撞。 */
+    private val triedLines = mutableSetOf<Int>()
     /** 上一次自动救火的原因，写在 HUD 上让用户看得见「它替我做了什么」。 */
     private val rescueNote = mutableStateOf("")
     private var bufferingSince = 0L
@@ -241,6 +243,7 @@ class PlayerActivity : ComponentActivity() {
                     // 播出画面才算成功：到这里才清零，免得「失败→重试→再失败」被当成成功
                     rescueCount = 0
                     rescuing = false
+                    triedLines.clear()
                     bufferingSince = 0L
                 }
                 if (state == Player.STATE_BUFFERING && bufferingSince == 0L) {
@@ -330,13 +333,19 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
 
-            val result = Resolver.resolve(target, header, parses, this@PlayerActivity)
+            val result = Resolver.resolve(
+                target, header, parses, this@PlayerActivity,
+                builtinFallback = Store.builtinParse(this@PlayerActivity)
+            )
             resolving.value = false
             trailText.value = (listOfNotNull(spiderNote.takeIf { it.isNotBlank() }) + result.trail.takeLast(3))
                 .joinToString(" ｜ ")
             if (!result.ok) {
                 errorText.value = "解析失败：${result.via}"
                 Log.i(TAG, "resolve failed for ${episode.url} -> ${result.trail}")
+                // 解析失败以前这里直接停住，用户必须自己点「换线路」。
+                // 现在和播放器报错走同一条降级链路：换下一条没试过的线路 → 全试完再换源。
+                recoverResolveFailure(session, result.via)
                 return@launch
             }
             header = header + result.header
@@ -434,6 +443,9 @@ class PlayerActivity : ComponentActivity() {
                 return@launch
             }
             rescuing = false
+            // 换了源，线路表是另一套，之前「试过哪些线路」的记录必须清掉
+            triedLines.clear()
+            rescueCount = 0
             sessionState.value = session.copy(
                 site = SessionSite.of(site),
                 vodId = source.vodId,
@@ -474,15 +486,7 @@ class PlayerActivity : ComponentActivity() {
                     rescueNote.value = "起播失败（$reason），重试当前线路"
                     openEpisode(lineIndexState.intValue, episodeIndexState.intValue, keep)
                 }
-                2 -> {
-                    val next = lineIndexState.intValue + 1
-                    if (next < session.lines.size) {
-                        rescueNote.value = "当前线路仍失败，换到线路 ${next + 1}"
-                        openEpisode(next, 0, keep)
-                    } else {
-                        rescueNextSource(session, keep, reason)
-                    }
-                }
+                2 -> if (!autoNextLine(session, keep, reason)) rescueNextSource(session, keep, reason)
                 3 -> rescueNextSource(session, keep, reason)
                 else -> {
                     rescuing = true
@@ -491,6 +495,40 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * 解析阶段就失败（spider 给的是分享页、解析接口全无结果）时的降级。
+     *
+     * 和 [recover] 分开是因为这时播放器还没起播，没有「重试当前线路」的意义：
+     * 同一条线路再解析一次通常还是同一个结果，直接换没试过的线路更划算。
+     */
+    private fun recoverResolveFailure(session: PlayerSession, reason: String) {
+        if (!autoFallback.value || rescuing) return
+        if (rescueCount > session.lines.size + 1) return
+        rescuing = true
+        lifecycleScope.launch {
+            kotlinx.coroutines.delay(600)
+            rescuing = false
+            rescueCount += 1
+            if (!autoNextLine(session, 0L, reason)) rescueNextSource(session, 0L, reason)
+        }
+    }
+
+    /**
+     * 换到下一条**还没试过**的线路。返回 false 表示这部片的线路都试过了，该换源了。
+     * 以前是「线路号 +1」，遇到 4 条线路里中间两条死、后面还有活的时候会跳过能用的，
+     * 现在按下标遍历找第一个没碰过的。
+     */
+    private fun autoNextLine(session: PlayerSession, keep: Long, reason: String): Boolean {
+        val current = lineIndexState.intValue
+        val next = session.lines.indices.firstOrNull { it != current && it !in triedLines }
+            ?: session.lines.indices.firstOrNull { it !in triedLines }
+            ?: return false
+        triedLines += next
+        rescueNote.value = "「${reason.take(24)}」→ 换到线路 ${next + 1}「${session.lines[next].name}」"
+        openEpisode(next, 0, keep)
+        return true
     }
 
     private fun rescueNextSource(session: PlayerSession, keep: Long, reason: String) {

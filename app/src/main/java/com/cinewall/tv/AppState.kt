@@ -248,6 +248,18 @@ class AppState(private val context: Context) {
         PlayParser.skipAds = smartAdSkip
     }
 
+    /**
+     * 内置兜底解析:配置里的 parses 全失败后,再用内置那批通用解析接口并发试一次。
+     * 只在「配置解析全挂」之后才跑,不影响正常起播。
+     */
+    var builtinParse by mutableStateOf(Store.builtinParse(context))
+        private set
+
+    fun toggleBuiltinParse() {
+        builtinParse = !builtinParse
+        Store.saveBuiltinParse(context, builtinParse)
+    }
+
     /** 停用的站点 key：不参与影视墙，也不参与搜索（想减负就关掉慢站）。 */
     var disabledSites by mutableStateOf(Store.disabledSites(context))
         private set
