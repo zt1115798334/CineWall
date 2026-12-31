@@ -65,6 +65,9 @@ private val SPIDER_SKIP = setOf("Wexconfig", "MyPan")
 /** 首页聚合行最多摆多少部片（跨源去重后的容量，远超单源一屏的量）。 */
 private const val AGG_LIMIT = 600
 
+/** 「补收」一轮最多补几个站（每个站 25s 上限，再多用户也等不来）。 */
+private const val CATCH_UP_MAX = 12
+
 /** 后台补图最多跑几轮：每轮 60 部，三轮足够把首屏到中段的黑格子填掉。 */
 private const val POSTER_ROUNDS_MAX = 3
 
@@ -131,6 +134,8 @@ class AppState(private val context: Context) {
     private val serverWall = ServerWall(cms)
     /** 后台补图的单例任务：同一时刻只跑一轮，避免翻页时叠出好几轮搜索。 */
     private var posterJob: Job? = null
+    /** 补收只跑一轮：墙已经有货，别让它变成后台常驻扫描。 */
+    private var catchUpRunning = false
     private var posterRounds = 0
 
     init {
@@ -932,6 +937,7 @@ class AppState(private val context: Context) {
                             "（${wallSources.size} 个源合并去重" +
                             (if (built.noGood > 0) "，${built.noGood}/${built.probed} 个源无响应" else "") +
                             "）" + proxyNote()
+                        catchUpWall(built.failed)
                     }
                     .onFailure { e ->
                         // 已经出片的源不许被整面判死：全量收尾阶段只要有一个迟到协程
@@ -974,6 +980,7 @@ class AppState(private val context: Context) {
                         withContext(Dispatchers.IO) { WallCache.save(context, wallSources) }
                         status = "影视墙已刷新：${rows.sumOf { row -> row.items.size }} 部片" +
                             "（${wallSources.size} 个源合并去重）" + proxyNote()
+                        catchUpWall(refreshed.failed)
                     }
                 }
             } else if (rows.isNotEmpty()) {
@@ -1028,6 +1035,31 @@ class AppState(private val context: Context) {
             else PosterStore.get(Aggregator.nameKey(vod.name)).takeIf { it.isNotBlank() }
                 ?.let { vod.copy(pic = it) } ?: vod
         })
+    }
+
+    /**
+     * 后台补收：首轮为了快，够几行就把剩下的站取消掉了；
+     * 这批站（尤其是首帧解包要二三十秒的 spider）不该就此消失 —— 单独再跑一轮，
+     * 拿到就并进墙里，片数和源数继续往上长。用户看到的是一面"还在长出片子"的墙。
+     */
+    private fun catchUpWall(failed: List<TvSite>) {
+        if (failed.isEmpty() || catchUpRunning) return
+        val targets = failed.take(CATCH_UP_MAX)
+        catchUpRunning = true
+        scope.launch {
+            val got = runCatching {
+                withContext(Dispatchers.IO) { wallLoader.retry(targets) }
+            }.getOrDefault(emptyList())
+            if (got.isNotEmpty()) {
+                val live = wallSources.associateBy { it.site.key }.toMutableMap()
+                got.forEach { row -> live[row.site.key] = row.copy(items = row.items.withProxy(imgProxy)) }
+                rows = publishWall(live.values.toList())
+                withContext(Dispatchers.IO) { runCatching { WallCache.save(context, wallSources) } }
+                status = "影视墙补全：${rows.sumOf { it.items.size }} 部片" +
+                    "（${wallSources.size} 个源合并去重）" + proxyNote()
+            }
+            catchUpRunning = false
+        }
     }
 
     /**

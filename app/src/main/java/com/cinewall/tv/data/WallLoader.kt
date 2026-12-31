@@ -42,6 +42,9 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
         /** 够 4 行后最多再等这么久就收尾，别让一两个烂站拖住整面墙。 */
         private const val GRACE_MS = 10_000L
 
+        /** 「补收」单站超时：这些站只是首帧慢，放宽到 25s 让它们有机会上墙。 */
+        private const val RETRY_TIMEOUT_MS = 25_000L
+
         /** spider 的 ext 兜底（当 HTTP 站再取一次）给的时间，比主超时更短。 */
         private const val FALLBACK_TIMEOUT_MS = 8_000L
 
@@ -146,11 +149,26 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
             if (probe.classes.isNotEmpty()) classes[probe.site.key] = probe.classes
         }
         val rows = results.mapNotNull { it.row }
-        WallBuild(rows, classes, noGood = maxOf(expected - rows.size, 0), probed = expected)
+        // 没有回音（或被收尾取消）的站：它们的爬虫往往只是慢，不是坏了。
+        // 把名单交出去，让调用方稍后在后台单独再跑一轮。
+        val answered = results.map { it.site.key }.toSet()
+        val failed = (http + spiders).filter { it.key !in answered }
+        WallBuild(
+            rows,
+            classes,
+            noGood = maxOf(expected - rows.size, 0),
+            probed = expected,
+            failed = failed
+        )
     }
 
-    private suspend fun probe(site: TvSite, perRow: Int, wantClasses: Boolean = false): Probe {
-        val timeout = timeoutFor(site)
+    private suspend fun probe(
+        site: TvSite,
+        perRow: Int,
+        wantClasses: Boolean = false,
+        timeoutOverride: Long? = null
+    ): Probe {
+        val timeout = timeoutOverride ?: timeoutFor(site)
 
         // spider 站先走「首页推荐」这一条轻路径，失败再退回完整首页。
         if (site.isSpider && !wantClasses) {
@@ -227,6 +245,26 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
             page++
         }
         return out.values.toList() to typeId
+    }
+
+    /**
+     * 「补收」：把首轮没回音的站再单独跑一遍。
+     *
+     * 首屏是要快的，所以够几行就收尾、把剩下的 worker 取消掉；
+     * 但被取消的那批站里常有能出几十部片的 spider —— 它只是首帧解包要二三十秒。
+     * 于是墙先出来，这批站随后慢慢补进来，片数继续往上长。
+     *
+     * 这批站给的时间比首轮宽（[RETRY_TIMEOUT_MS]），因为它们已经证明了自己只是慢。
+     */
+    suspend fun retry(sites: List<TvSite>, perRow: Int = 30): List<WallRow> = coroutineScope {
+        sites.chunked(SPIDER_BATCH).flatMap { batch ->
+            batch.map { site ->
+                async {
+                    runCatching { probe(site, perRow, timeoutOverride = RETRY_TIMEOUT_MS) }
+                        .getOrNull()?.row
+                }
+            }.awaitAll()
+        }.filterNotNull()
     }
 
     /** 去重键：id 为空的老 CMS 用片名，否则同一部片会在翻页里重复出现。 */

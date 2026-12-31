@@ -109,7 +109,13 @@ data class WallBuild(
     /** 参与探测但没出片的站点数：直接写进状态栏，别让用户对着空行猜原因。 */
     val noGood: Int = 0,
     /** 参与探测的站点总数。 */
-    val probed: Int = 0
+    val probed: Int = 0,
+    /**
+     * 这一轮没赶上（或不响应）的站点。
+     * 首屏为了不干等，够 4 行就收尾并取消剩下的 worker，慢站点全在这份名单里；
+     * 调用方拿它去做「后台补收」，墙才会越滚越全，而不是被一次收尾定死。
+     */
+    val failed: List<TvSite> = emptyList()
 )
 
 data class Episode(val name: String, val url: String)
