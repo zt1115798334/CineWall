@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -190,6 +191,9 @@ class PlayerActivity : ComponentActivity() {
 
     private var parses: List<ParseApi> = emptyList()
     private var streamHeader: Map<String, String> = emptyMap()
+    /** 最近一次取流的真实 HTTP 状态码。ExoPlayer 的异常只给「Source error」，
+     *  真正的 416/403/404 只有 interceptor 看得到，记下来给错误页用人话解释。 */
+    @Volatile private var lastStreamCode = 0
 
     /** 外部传进来的请求头（网盘 WebDAV 的 Basic Auth、直链的 Referer）：Drive/直播页用得上。 */
     private var extraHeader: Map<String, String> = emptyMap()
@@ -253,9 +257,16 @@ class PlayerActivity : ComponentActivity() {
                 // 416 几乎都不是「网络不通」，而是这个文件本身不完整：Matroska 的索引（Cues）
                 // 指向的偏移超过了服务器上的实际字节数，取流就被拒。直接把原因写清楚，
                 // 免得用户以为是 App 或服务器坏了，一遍遍点重试。
+                val code = lastStreamCode
                 val hint = when {
-                    raw.contains("416") ->
-                        "文件在服务器上不完整（索引指向的末尾超出了实际大小，通常是没下完/被截断），请重新下载该影片"
+                    raw.contains("416") || code == 416 ->
+                        "文件在服务器上不完整（播放器要读的位置超出了文件实际大小，通常是没下完/被截断），请重新下载这部片"
+                    code == 401 || code == 403 ->
+                        "服务器拒绝访问（HTTP $code）：链接签名过期或需要登录，回网盘页退出重登再试"
+                    code == 404 ->
+                        "服务器上找不到这个文件（HTTP 404），可能被移动或删掉了"
+                    code in 500..599 ->
+                        "服务器内部错误（HTTP $code），稍后重试或换个线路"
                     error.errorCodeName == "ERROR_CODE_UNSPECIFIED" && raw.isBlank() ->
                         "播放器内部错误"
                     else -> null
@@ -412,6 +423,7 @@ class PlayerActivity : ComponentActivity() {
     private fun playStream(url: String, header: Map<String, String>, startMs: Long) {
         val exo = player ?: return
         streamHeader = header
+        lastStreamCode = 0
         // UA 走设置页（FongMi 的「User-Agent」项）：部分采集源会按 UA 拦流/降清晰度
         val ua = Store.playerUserAgent(this).ifBlank { UA }
         // 用 OkHttp 取流（与 AList 的登录/列目录同一个 HTTP 栈）：DefaultHttpDataSource 底层是
@@ -422,6 +434,7 @@ class PlayerActivity : ComponentActivity() {
             .addInterceptor { chain ->
                 val req = chain.request()
                 val resp = chain.proceed(req)
+                lastStreamCode = resp.code
                 Log.i(TAG, "stream http ${resp.code} range=${req.header("Range")} path=${req.url.encodedPath.takeLast(36)}")
                 resp
             }
@@ -1158,11 +1171,18 @@ class PlayerActivity : ComponentActivity() {
                 Column(
                     Modifier
                         .align(Alignment.Center)
-                        .background(Color(0xCC000000), RoundedCornerShape(10.dp))
-                        .padding(20.dp)
-                        .fillMaxWidth(0.8f)
+                        .background(Color(0xE6000000), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 28.dp, vertical = 22.dp)
+                        .widthIn(max = 780.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("播放失败：$err", color = Color(0xFFFFB199), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "播放失败：$err",
+                        color = Color(0xFFFFB199),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center
+                    )
                     if (trailText.value.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))
                         Text(trailText.value, color = Color(0xFFBFBFBF), fontSize = 12.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
@@ -1172,8 +1192,11 @@ class PlayerActivity : ComponentActivity() {
                         OutlinedButton(onClick = { openEpisode(lineIndexState.intValue, episodeIndexState.intValue, posMs.longValue) }) {
                             Text("重试", color = Color.White, fontSize = 13.sp)
                         }
-                        OutlinedButton(onClick = { sheet.value = "更多" }) {
-                            Text("换线路", color = Color.White, fontSize = 13.sp)
+                        // 直链/网盘起播没有「线路」这回事，摆个换线路只会让人白点
+                        if (session != null) {
+                            OutlinedButton(onClick = { sheet.value = "更多" }) {
+                                Text("换线路", color = Color.White, fontSize = 13.sp)
+                            }
                         }
                         if ((session?.sources?.size ?: 0) > 0) {
                             OutlinedButton(onClick = { sheet.value = "换源" }) {
