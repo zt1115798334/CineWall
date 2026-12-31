@@ -101,6 +101,7 @@
 | ~~直播 / EPG~~ | 已完成（0.14.0 / 0.15.0） | `LiveSource` 解析 m3u 与 TVBox `#genre#` txt；`EpgGuide` 解 XMLTV（`channel`/`display-name`/`programme`，时间带不带时区都认），频道名归一后模糊匹配；列表行显「正在播 + 时段」，点「节目单」看当天时间轴（当前节目 ▶ + 简介 + 进度），30 秒自动跨节目；频道可 ★ 收藏，顶部出「收藏」分组 |
 | ~~Drive（AList/WebDAV）~~ | 已做（0.14.0） | `DriveClient`：AList `POST /api/fs/list` + `/api/fs/get`（`raw_url` 缺失退回 `/d/` 直链）、WebDAV `PROPFIND`（Basic Auth，播放时经 `EXTRA_HEADER` 带头）；只读浏览，不做上传删除 |
 | ~~分类筛选（`dialog_grid_filter`）~~ | 已做（0.14.0） | `TvSite.filtersText` ← 配置里的 `filters`，`Filters.parse(filtersText, typeId)` 出「地区/年份/类型」胶囊；HTTP CMS 发 `f=<json>`，spider 站在 `categoryContent` 的第 4 个参数（`extend`）里收到 |
+| ~~启动提速~~ | 已做（0.19.0） | 影视墙缓存提前到 `boot()` 预热（读盘走 IO，不卡首帧）；新增 `ConfigCache` 把上次解析出的站点/解析接口/spider 清单落盘，冷启动直接用，配置 HTTP 回来再覆盖（省掉 1–3 秒空窗）；`WallCache` 读写全部移出主线程 |
 | **起播容错（自动降级）** | 已做（0.16.0） | `recover()`：失败或缓冲 >20s → ①同线路重试 ②换下一条线路 ③换下一个源，最多 3 次；过程写进播放页轨迹，「更多」里可开关 |
 | **搜索体验** | 已做（0.17.0） | 搜索历史（12 条、点一下就回搜、可清空）；结果排序改为「能直接播 > 有海报 > 名字命中 > 年份新」，不再按谁先回来；空结果给出「去掉副标题/季数」「点最近搜过」两条可执行建议 |
 | **在线字幕搜索 / 弹幕** | — | 主动不做：无稳定数据源，做了也是半残 |

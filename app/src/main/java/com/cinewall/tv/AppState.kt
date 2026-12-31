@@ -9,6 +9,7 @@ import com.cinewall.tv.data.Aggregator
 import com.cinewall.tv.data.Backup
 import com.cinewall.tv.data.CmsClient
 import com.cinewall.tv.data.ConfigCandidate
+import com.cinewall.tv.data.ConfigCache
 import com.cinewall.tv.data.ConfigLoader
 import com.cinewall.tv.data.SpiderRuntime
 import com.cinewall.tv.data.SpiderSource
@@ -43,6 +44,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 影视墙里最多铺几个 spider 站点：一个接口常有 99 个站，全铺会拖死电视。 */
 private const val SPIDER_WALL_MAX = 16
@@ -495,6 +497,32 @@ class AppState(private val context: Context) {
 
     fun boot() {
         parses = decodeParses(Store.parsesJson(context))
+
+        // ① 配置缓存：站点表 / 解析接口 / spider 清单先就绪。
+        // 外面那个地址冷启动要 1–3 秒（302 + HTML + 可能二次拉取），这段时间分类点不了、
+        // 分享页线路也解不了；先用上次的结果，HTTP 回来再覆盖。
+        val cachedConfig = runCatching { ConfigCache.load(context) }.getOrNull()
+        if (cachedConfig != null && configUrl.isNotBlank() &&
+            sites.isEmpty() && cachedConfig.sites.isNotEmpty()
+        ) {
+            sites = cachedConfig.sites
+            spiderSources = cachedConfig.spiderSources
+            if (parses.isEmpty() && cachedConfig.parses.isNotEmpty()) parses = cachedConfig.parses
+            if (imgProxy.template.isBlank()) imgProxy = cachedConfig.imgProxy
+            configNote = "上次的站点已就绪，正在后台刷新配置…"
+        }
+
+        // ② 影视墙缓存：直接把上次的墙摆出来（读盘放 IO，别卡第一帧）
+        scope.launch {
+            val cachedRows = withContext(Dispatchers.IO) {
+                runCatching { WallCache.load(context) }.getOrDefault(emptyList())
+            }
+            if (rows.isEmpty() && cachedRows.isNotEmpty()) {
+                rows = publishWall(cachedRows.map { row -> row.copy(items = row.items.withProxy(imgProxy)) })
+                status = "已显示上次的墙：${rows.sumOf { it.items.size }} 部片（正在后台刷新…）"
+            }
+        }
+
         if (configUrl.isNotBlank()) load()
     }
 
@@ -554,8 +582,9 @@ class AppState(private val context: Context) {
             // 冷启动第一屏：先把上次的墙摆出来，再谈刷新。
             // 用户对「慢」的体感几乎全在「打开后十几秒空屏」，这一步能把空屏时间压到 0。
             if (rows.isEmpty()) {
-                val cached = runCatching { WallCache.load(context) }.getOrDefault(emptyList())
-                    .map { row -> row.copy(items = row.items.withProxy(imgProxy)) }
+                val cached = withContext(Dispatchers.IO) {
+                    runCatching { WallCache.load(context) }.getOrDefault(emptyList())
+                }.map { row -> row.copy(items = row.items.withProxy(imgProxy)) }
                 if (cached.isNotEmpty()) {
                     rows = publishWall(cached)
                     status = "已显示上次的墙：${rows.sumOf { it.items.size }} 部片（正在后台刷新…）"
@@ -573,6 +602,8 @@ class AppState(private val context: Context) {
             configNote = loaded.note
             configCandidates = loaded.candidates
             spiderSources = loaded.spiderSources
+            // 把这次解析结果留一份：下次冷启动直接装配（写盘放 IO）
+            withContext(Dispatchers.IO) { runCatching { ConfigCache.save(context, loaded) } }
             if (loaded.parses.isNotEmpty()) {
                 parses = loaded.parses
                 Store.saveParsesJson(context, encodeParses(loaded.parses))
@@ -648,7 +679,7 @@ class AppState(private val context: Context) {
                         val finalRows = built.rows.map { row -> row.copy(items = row.items.withProxy(imgProxy)) }
                         rows = publishWall(finalRows)
                         siteClasses = siteClasses + built.classes
-                        WallCache.save(context, wallSources)
+                        withContext(Dispatchers.IO) { WallCache.save(context, wallSources) }
                         status = "影视墙就绪：${rows.sumOf { row -> row.items.size }} 部片" +
                             "（${wallSources.size} 个源合并去重）" + proxyNote()
                     }
@@ -678,14 +709,16 @@ class AppState(private val context: Context) {
                             row.copy(items = row.items.withProxy(imgProxy))
                         }
                         rows = publishWall(finalRows)
-                        WallCache.save(context, wallSources)
+                        withContext(Dispatchers.IO) { WallCache.save(context, wallSources) }
                         status = "影视墙已刷新：${rows.sumOf { row -> row.items.size }} 部片" +
                             "（${wallSources.size} 个源合并去重）" + proxyNote()
                     }
                 }
             } else if (rows.isNotEmpty()) {
                 // 增强墙已经在上面直接赋过值，这里只补缓存
-                if (wallSources.isNotEmpty()) WallCache.save(context, wallSources)
+                if (wallSources.isNotEmpty()) {
+                    withContext(Dispatchers.IO) { WallCache.save(context, wallSources) }
+                }
             }
             spiderStatus = SpiderRuntime.snapshot()
             // 排障材料一次备齐：用户只要把 spider-diag.txt 发出来，就能定位卡在下载/MD5/Init/调用哪一步，
