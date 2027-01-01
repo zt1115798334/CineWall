@@ -1,6 +1,9 @@
 package com.cinewall.tv.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -182,36 +185,46 @@ class DriveClient {
         base: String,
         token: String,
         keyword: String,
-        maxDirs: Int = 60,
-        maxDepth: Int = 4,
-        limit: Int = 30
+        maxDirs: Int = 160,
+        maxDepth: Int = 5,
+        limit: Int = 30,
+        concurrency: Int = 8
     ): DriveList = withContext(Dispatchers.IO) {
         val word = keyword.trim()
         if (word.isEmpty()) return@withContext DriveList(emptyList(), "")
         val hits = mutableListOf<DriveEntry>()
-        val queue = ArrayDeque<Pair<String, Int>>()
-        val seen = mutableSetOf<String>()
-        queue.add("/" to 0)
+        val seen = mutableSetOf("/")
         var visited = 0
-        while (queue.isNotEmpty() && visited < maxDirs && hits.size < limit) {
-            val (path, depth) = queue.removeFirst()
-            if (!seen.add(path)) continue
-            visited++
-            val list = runCatching { alistList(base, token, path) }.getOrNull() ?: continue
-            if (list.note.isNotBlank() && list.entries.isEmpty()) continue
-            for (e in list.entries) {
-                if (e.dir) {
-                    // 目录名带片名就优先钻，普通目录排后面：片库通常按片名/首字母分层
-                    if (depth < maxDepth) queue.add(e.path to depth + 1)
-                } else if (e.isVideo && e.name.contains(word, ignoreCase = true)) {
-                    hits += e
-                    if (hits.size >= limit) break
-                }
+        var level = listOf("/" to 0)
+        // 逐层并发扫：老版本 AList 没有 fs/search，只能翻目录；串行翻 24 个目录要 45 秒，
+        // 片库一大就等到放弃。这里每层并发 8 个目录，并把「目录名像片名/片名字母」的排前面。
+        while (level.isNotEmpty() && visited < maxDirs && hits.size < limit) {
+            val batch = level.take(maxDirs - visited)
+            visited += batch.size
+            val results = coroutineScope {
+                batch.map { (path, depth) ->
+                    async { depth to runCatching { alistList(base, token, path) }.getOrNull() }
+                }.awaitAll()
             }
+            val next = mutableListOf<Pair<String, Int>>()
+            for ((depth, list) in results) {
+                if (list == null) continue
+                for (e in list.entries) {
+                    if (e.dir) {
+                        if (depth < maxDepth && seen.add(e.path)) next.add(e.path to depth + 1)
+                    } else if (e.isVideo && e.name.contains(word, ignoreCase = true)) {
+                        hits += e
+                        if (hits.size >= limit) break
+                    }
+                }
+                if (hits.size >= limit) break
+            }
+            level = next.sortedBy { (path, _) -> if (path.contains(word, true)) 0 else 1 }
         }
         DriveList(
-            hits.sortedWith(compareBy({ !it.name.contains(word) }, { it.name })),
-            if (hits.isEmpty()) "网盘里翻过 $visited 个目录，没找到「$word」" else "老版本 AList：翻了 $visited 个目录找到 ${hits.size} 个"
+            hits.sortedWith(compareBy({ !it.name.contains(word, true) }, { it.name })),
+            if (hits.isEmpty()) "网盘里翻过 $visited 个目录，没找到「$word」"
+            else "老版本 AList：翻了 $visited 个目录找到 ${hits.size} 个"
         )
     }
 

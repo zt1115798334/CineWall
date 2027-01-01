@@ -634,12 +634,15 @@ class AppState(private val context: Context) {
             // 中文段 / 英文段 / 中文前 4 字，逐个试，谁先有视频就算谁。
             var list = DriveList(emptyList(), "")
             for (w in words) {
-                val r = runCatching { client.alistSearch(base, token, w) }.getOrNull() ?: continue
+                val r = runCatching { client.alistSearch(base, token, w) }.getOrNull() ?: break
                 if (r.entries.any { !it.dir && it.isVideo }) {
                     list = r
                     break
                 }
                 if (list.note.isBlank()) list = r
+                // 老 AList 根本没 /api/fs/search：第一个词就报「搜索不可用」，
+                // 再拿另外三个词各撞一次墙纯属白等，直接跳去翻目录。
+                if (r.entries.isEmpty() && r.note.contains("不可用")) break
             }
             // 老版本 AList 没有 /api/fs/search（真机上直接回 search not available）：
             // 退化成逐层扫目录，慢一点，但用户点了入口就该有结果。
