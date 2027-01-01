@@ -119,8 +119,18 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
         http.forEach { site ->
             workers.launch {
                 val t0 = System.currentTimeMillis()
-                emit(runCatching { probe(site, perRow) }.getOrElse { Probe(site, null, emptyList()) }
-                    .let { it.copy(elapsed = System.currentTimeMillis() - t0) })
+                emit(runCatching { probe(site, perRow) }.getOrElse {
+                    android.util.Log.w("CineWallWall", "site=${site.key} probe 抛异常 -> ${it.javaClass.simpleName}: ${it.message}")
+                    Probe(site, null, emptyList())
+                }.let { p ->
+                    if (p.row == null) {
+                        android.util.Log.w(
+                            "CineWallWall",
+                            "site=${site.key} type=${site.type} api=${site.api} 无片（home/first class 全空或超时） elapsed=${System.currentTimeMillis() - t0}ms"
+                        )
+                    }
+                    p.copy(elapsed = System.currentTimeMillis() - t0)
+                })
             }
         }
         // spider 仍要分批：同时 init 12 个加固包会互相抢 CPU，分批反而更快出结果

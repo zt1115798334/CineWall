@@ -84,9 +84,19 @@ class CmsClient {
             }
             val requestBuilder = Request.Builder().url(builder.build())
             site.header.forEach { (k, v) -> requestBuilder.header(k, v) }
-            http.newCall(requestBuilder.build()).execute().use { resp ->
-                if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
-                resp.body?.string().orEmpty()
+            // 站点失败原因必须能在 logcat 里看到：以前只在设置页显示「上次 0 部」，
+            // 到底是 DNS 给错 IP、被源站 403、还是单纯超时，全靠猜。
+            try {
+                http.newCall(requestBuilder.build()).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
+                    resp.body?.string().orEmpty()
+                }
+            } catch (e: Exception) {
+                android.util.Log.w(
+                    "CineWallHttp",
+                    "site=${site.key} url=${builder.build()} -> ${e.javaClass.simpleName}: ${e.message}"
+                )
+                throw e
             }
         }
 
