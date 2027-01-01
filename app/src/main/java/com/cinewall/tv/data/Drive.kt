@@ -120,6 +120,56 @@ class DriveClient {
             DriveList(entries.sortedWith(compareBy({ !it.dir }, { it.name })))
         }
 
+    /**
+     * AList 搜文件名：`POST /api/fs/search`（v3 才有这一支）。
+     *
+     * 用途是「站里的线路全废了，回我自己的网盘兜底」——用户挂在 AList 上的片库
+     * 往往就是同一部片的原盘，比在坏源里反复试要靠谱得多。
+     * 老版本 AList 没有这个接口时返回 note，调用方据此放弃兜底，不用报错给用户看。
+     */
+    suspend fun alistSearch(
+        base: String,
+        token: String,
+        keyword: String,
+        limit: Int = 30
+    ): DriveList = withContext(Dispatchers.IO) {
+        val url = "${normalize(base)}/api/fs/search"
+        val body = JSONObject()
+            .put("parent", "/")
+            .put("keywords", keyword)
+            .put("scope", 0)
+            .put("page", 1)
+            .put("per_page", limit)
+            .put("password", "")
+            .toString()
+        val text = runCatching { postJson(url, body, token) }.getOrNull()
+            ?: return@withContext DriveList(emptyList(), "AList 搜索请求失败")
+        val root = runCatching { JSONObject(text) }.getOrNull()
+            ?: return@withContext DriveList(emptyList(), "AList 搜索返回的不是 JSON")
+        if (root.optInt("code", 0) != 200) {
+            return@withContext DriveList(emptyList(), "AList 搜索不可用：${root.optString("message").take(40)}")
+        }
+        val content = root.optJSONObject("data")?.optJSONArray("content")
+        val entries = mutableListOf<DriveEntry>()
+        if (content != null) {
+            for (i in 0 until content.length()) {
+                val o = content.optJSONObject(i) ?: continue
+                val name = o.optString("name")
+                if (name.isBlank()) continue
+                val parent = o.optString("parent").trimEnd('/').ifBlank { "" }
+                entries += DriveEntry(
+                    name = name,
+                    path = "$parent/$name",
+                    dir = o.optBoolean("is_dir", false),
+                    size = o.optLong("size", 0L),
+                    mtime = parseTime(o.optString("modified"))
+                )
+            }
+        }
+        // 视频文件排前面：兜底就是要「能直接播的那个」
+        DriveList(entries.sortedWith(compareBy({ !it.isVideo }, { !it.name.contains(keyword) }, { it.name })))
+    }
+
     /** AList 取播放地址：`raw_url` 在；没有就退回 AList 的 `/d/` 直链规律。 */
     suspend fun alistLink(base: String, token: String, path: String): String =
         withContext(Dispatchers.IO) {

@@ -185,6 +185,8 @@ class PlayerActivity : ComponentActivity() {
     private val autoFallback = mutableStateOf(true)
     /** 这一集已经自动救过几次：到 3 次就停手，避免在坏源之间无限打转。 */
     private var rescueCount = 0
+    /** 已经去自己的网盘（AList）找过一次兜底片源了没有。 */
+    private var alistTried = false
     /** 已经自动试过的线路下标：换线路时跳过它们，别在同一条死线路上来回撞。 */
     private val triedLines = mutableSetOf<Int>()
     /**
@@ -746,9 +748,9 @@ class PlayerActivity : ComponentActivity() {
     private fun recoverResolveFailure(session: PlayerSession, reason: String) {
         if (!autoFallback.value || rescuing) return
         if (rescueCount > session.lines.size + 1) {
-            // 降级链走到头：一定要停在「有出口」的错误卡上，别再回到黑屏
+            // 降级链走到头：先看自己的网盘（AList）里有没有这部片，没有才停在错误卡上
             resolving.value = false
-            errorText.value = "这个源没有能播的线路（${reason.take(20)}），换一个源试试"
+            alistFallback(session, reason)
             return
         }
         rescuing = true
@@ -758,6 +760,57 @@ class PlayerActivity : ComponentActivity() {
             rescueCount += 1
             if (!autoNextLine(session, 0L, reason)) rescueNextSource(session, 0L, reason)
         }
+    }
+
+    /**
+     * 最后的兜底：去用户自己挂在 AList 上的片库里搜这部片。
+     *
+     * 为什么值得做：饭太硬上这批云盘源（花卷/多多/剧透）没有夸克登录态就永远换不出直链，
+     * 第三方源又常常整站挂掉。用户自己的网盘里本来就有原盘，直接在 App 里搜到就能播，
+     * 命中率不再依赖任何一个站点的登录态或存活情况。
+     */
+    private fun alistFallback(session: PlayerSession?, reason: String) {
+        val base = Store.alistUrl(this).trim().trimEnd('/')
+        val token = Store.alistToken(this).trim()
+        val name = session?.vodName?.trim().orEmpty()
+        if (alistTried || base.isEmpty() || token.isEmpty() || name.isEmpty()) {
+            resolving.value = false
+            errorText.value = "这个源没有能播的线路（${reason.take(20)}），换一个源试试"
+            return
+        }
+        alistTried = true
+        errorText.value = null
+        resolving.value = true
+        trailText.value = "站里的线路都不行，去我的网盘里搜「$name」…"
+        watchJob?.cancel()
+        lifecycleScope.launch {
+            val hit = runCatching { alistFindStream(base, token, session!!) }.getOrNull()
+            resolving.value = false
+            if (hit.isNullOrBlank()) {
+                errorText.value = "站里和网盘里都没找到能播的「$name」，换一个源试试"
+                return@launch
+            }
+            flashHint("已从我的网盘起播")
+            playStream(hit, emptyMap(), 0L)
+        }
+    }
+
+    /** 在 AList 里按片名搜，优先挑和当前集名对得上的那个文件，拿到直链。 */
+    private suspend fun alistFindStream(base: String, token: String, session: PlayerSession): String? {
+        val client = com.cinewall.tv.data.DriveClient()
+        val list = client.alistSearch(base, token, session.vodName.trim())
+        val files = list.entries.filter { !it.dir && it.isVideo }
+        if (files.isEmpty()) {
+            Log.i(TAG, "alist search 没结果：${list.note}")
+            return null
+        }
+        val want = session.episode?.name.orEmpty().trim()
+        val pick = files.firstOrNull { want.isNotBlank() && it.name.contains(want) }
+            ?: files.firstOrNull { it.name.contains(session.vodName.trim()) }
+            ?: files.first()
+        val link = client.alistLink(base, token, pick.path)
+        Log.i(TAG, "alist 兜底 file=${pick.path} link=${link.take(90)}")
+        return link.takeIf { it.startsWith("http") }
     }
 
     /**
