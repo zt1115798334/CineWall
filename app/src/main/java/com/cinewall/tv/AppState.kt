@@ -546,6 +546,12 @@ class AppState(private val context: Context) {
 
     /** site.key -> 分类表，影视墙加载时顺带带回。 */
     var siteClasses by mutableStateOf<Map<String, List<VodClass>>>(emptyMap())
+
+    /**
+     * 站点随首页下发的 `filters`（key=站点 key）。配置里没写 filters 的 spider 站靠它出筛选条：
+     * 影视仓对这类站照样有「地区/年份/类型」，不做就等于少一半可用性。
+     */
+    var siteFilters by mutableStateOf<Map<String, String>>(emptyMap())
         private set
 
     var loading by mutableStateOf(false)
@@ -1193,10 +1199,15 @@ class AppState(private val context: Context) {
 
     /** 当前分类可用的筛选维度（来自站点 `filters` 里这一 typeId 的部分）。 */
     val browseFilterGroups: List<FilterGroup>
-        get() = Filters.parse(
-            browseSite?.filtersText.orEmpty(),
-            browseClass?.typeId.orEmpty()
-        )
+        get() {
+            val site = browseSite ?: return emptyList()
+            val typeId = browseClass?.typeId.orEmpty()
+            if (typeId.isBlank()) return emptyList()
+            // 配置里的 filters 优先（type 0/1 站基本都是它），没有再吃站点自己下发的那份
+            val fromConfig = Filters.parse(site.filtersText, typeId)
+            if (fromConfig.isNotEmpty()) return fromConfig
+            return Filters.parse(siteFilters[site.key].orEmpty(), typeId)
+        }
 
     // ---------------------------------------------------------------- 搜索
 
@@ -1489,6 +1500,7 @@ class AppState(private val context: Context) {
                         val finalRows = built.rows.map { row -> row.copy(items = row.items.withProxy(imgProxy)) }
                         rows = publishWall(finalRows)
                         siteClasses = siteClasses + built.classes
+                        siteFilters = siteFilters + built.filters
                         withContext(Dispatchers.IO) { WallCache.save(context, wallSources) }
                         status = "${rows.sumOf { row -> row.items.size }} 部片 · ${wallSources.size} 源" +
                             (if (built.noGood > 0) " · ${built.noGood}/${built.probed} 无响应" else "") +
@@ -1528,6 +1540,7 @@ class AppState(private val context: Context) {
                 }.getOrNull()
                 if (refreshed != null) {
                     siteClasses = siteClasses + refreshed.classes
+                    siteFilters = siteFilters + refreshed.filters
                     if (refreshed.rows.isNotEmpty()) {
                         // 只把「这次真出片」的货架算进来，避免把缓存里已经没货的旧行留下
                         val keepKeys = refreshed.rows.map { it.site.key }.toSet()

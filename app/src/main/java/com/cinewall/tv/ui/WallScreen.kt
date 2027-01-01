@@ -77,7 +77,7 @@ fun WallScreen(state: AppState) {
                 model = state.wallpaperUrl,
                 contentDescription = null,
                 contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                alpha = 0.20f,
+                alpha = 0.32f,
                 modifier = Modifier.fillMaxSize()
             )
         }

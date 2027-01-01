@@ -76,7 +76,13 @@ data class CmsPage(
     val classes: List<VodClass> = emptyList(),
     val list: List<Vod> = emptyList(),
     val page: Int = 1,
-    val pageCount: Int = 1
+    val pageCount: Int = 1,
+    /**
+     * 站点自带的 `filters` 原始 JSON（对象，key=typeId）。
+     * spider 站的筛选条不在配置里，而是由它自己的首页接口吐出来——
+     * 影视仓分类页那排「地区/年份/类型」对这类站点照样有，靠的就是这里。
+     */
+    val filters: String = ""
 )
 
 /** 影视墙的一行：站点 + 该行的海报集合。 */
@@ -115,7 +121,12 @@ data class WallBuild(
      * 首屏为了不干等，够 4 行就收尾并取消剩下的 worker，慢站点全在这份名单里；
      * 调用方拿它去做「后台补收」，墙才会越滚越全，而不是被一次收尾定死。
      */
-    val failed: List<TvSite> = emptyList()
+    val failed: List<TvSite> = emptyList(),
+    /**
+     * 各站点自带的 `filters` 原始 JSON（key=站点 key）。
+     * 配置里没写 filters 的 spider 站，筛选条就靠它——影视仓对这类站点照样有「地区/年份」。
+     */
+    val filters: Map<String, String> = emptyMap()
 )
 
 data class Episode(val name: String, val url: String)

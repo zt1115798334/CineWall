@@ -168,8 +168,10 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
         workers.cancel()
 
         val classes = LinkedHashMap<String, List<VodClass>>()
+        val filters = LinkedHashMap<String, String>()
         results.forEach { probe ->
             if (probe.classes.isNotEmpty()) classes[probe.site.key] = probe.classes
+            if (probe.filters.isNotBlank()) filters[probe.site.key] = probe.filters
         }
         val rows = results.mapNotNull { it.row }
         // 没有回音（或被收尾取消）的站：它们的爬虫往往只是慢，不是坏了。
@@ -181,7 +183,8 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
             classes,
             noGood = maxOf(expected - rows.size, 0),
             probed = expected,
-            failed = failed
+            failed = failed,
+            filters = filters
         )
     }
 
@@ -216,14 +219,18 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
             return Probe(
                 resolved,
                 WallRow(site.name, resolved, filled.first.take(perRow), typeId = filled.second),
-                page.classes
+                page.classes,
+                filters = page.filters
             )
         }
-        val firstClass = page.classes.firstOrNull() ?: return Probe(resolved, null, page.classes)
+        val firstClass = page.classes.firstOrNull()
+            ?: return Probe(resolved, null, page.classes, filters = page.filters)
         val sub = runCatching {
             withTimeoutOrNull(timeout) { cms.category(resolved, firstClass.typeId, 1) }
         }.getOrNull()
-        if (sub == null || sub.list.isEmpty()) return Probe(resolved, null, page.classes)
+        if (sub == null || sub.list.isEmpty()) {
+            return Probe(resolved, null, page.classes, filters = page.filters)
+        }
         val filled = fillMore(resolved, sub.list, page.classes, perRow, timeout)
         return Probe(
             resolved,
@@ -233,7 +240,8 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
                 filled.first.take(perRow),
                 typeId = firstClass.typeId
             ),
-            page.classes
+            page.classes,
+            filters = page.filters
         )
     }
 
@@ -355,7 +363,9 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
         val site: TvSite,
         val row: WallRow?,
         val classes: List<VodClass>,
-        val elapsed: Long = 0L
+        val elapsed: Long = 0L,
+        /** 站点随首页下发的 filters 原文（对象，key=typeId），分类页的筛选条用它。 */
+        val filters: String = ""
     ) {
         /** 这一站给出的条目里带海报的百分比：排序时用它压住"片多但整页没图"的站。 */
         val picRate: Int

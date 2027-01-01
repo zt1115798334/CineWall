@@ -150,7 +150,9 @@ class CmsClient {
         }
         val pg = obj.intOr("page", 1)
         val pageCount = obj.intOr("pagecount", obj.intOr("total", 1)).coerceAtLeast(1)
-        return CmsPage(classes, list, pg, pageCount)
+        // filters：spider/部分 CMS 的筛选条随首页一起下发，这里原样带走，分类页按 typeId 拆
+        val filters = obj.get("filters")?.takeIf { it.isJsonObject }?.toString().orEmpty()
+        return CmsPage(classes, list, pg, pageCount, filters)
     }
 
     fun parseVod(o: JsonObject): Vod? {
