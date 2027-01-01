@@ -652,8 +652,7 @@ class AppState(private val context: Context) {
             // 老版本 AList 没有 /api/fs/search（真机上直接回 search not available）：
             // 退化成逐层扫目录，慢一点，但用户点了入口就该有结果。
             if (list.entries.none { !it.dir && it.isVideo }) {
-                val searchTerm = words.getOrNull(1) ?: word
-                val crawl = runCatching { client.alistCrawl(base, token, searchTerm) }.getOrNull()
+                val crawl = runCatching { client.alistCrawl(base, token, words) }.getOrNull()
                 // 扫过就要说扫的结果：0 命中时把「search not available」这类接口错误话
                 // 换成「翻了 N 个目录没找到」，用户才知道是片库真没有，不是 App 坏了。
                 if (crawl != null) {

@@ -184,20 +184,22 @@ class DriveClient {
     suspend fun alistCrawl(
         base: String,
         token: String,
-        keyword: String,
+        keywords: List<String>,
         maxDirs: Int = 160,
         maxDepth: Int = 5,
         limit: Int = 30,
         concurrency: Int = 8
     ): DriveList = withContext(Dispatchers.IO) {
-        val word = keyword.trim()
-        if (word.isEmpty()) return@withContext DriveList(emptyList(), "")
+        // 片库文件名和站里的片名永远对不上整串（「阿凡达：水之道.Avatar.2022.mkv」 vs
+        // 「阿凡达水之道AvatarTheWayofWater」）。改成任一段命中就算命中：中文段、英文段、
+        // 带数字的整段、中文前 4 字，文件路径里有任何一段就收。
+        val words = keywords.map { it.trim() }.filter { it.length >= 2 }.distinct()
+        if (words.isEmpty()) return@withContext DriveList(emptyList(), "")
+        fun hit(name: String) = words.any { name.contains(it, ignoreCase = true) }
         val hits = mutableListOf<DriveEntry>()
         val seen = mutableSetOf("/")
         var visited = 0
         var level = listOf("/" to 0)
-        // 逐层并发扫：老版本 AList 没有 fs/search，只能翻目录；串行翻 24 个目录要 45 秒，
-        // 片库一大就等到放弃。这里每层并发 8 个目录，并把「目录名像片名/片名字母」的排前面。
         while (level.isNotEmpty() && visited < maxDirs && hits.size < limit) {
             val batch = level.take(maxDirs - visited)
             visited += batch.size
@@ -212,18 +214,19 @@ class DriveClient {
                 for (e in list.entries) {
                     if (e.dir) {
                         if (depth < maxDepth && seen.add(e.path)) next.add(e.path to depth + 1)
-                    } else if (e.isVideo && e.name.contains(word, ignoreCase = true)) {
+                    } else if (e.isVideo && hit(e.name)) {
                         hits += e
                         if (hits.size >= limit) break
                     }
                 }
                 if (hits.size >= limit) break
             }
-            level = next.sortedBy { (path, _) -> if (path.contains(word, true)) 0 else 1 }
+            level = next.sortedBy { (path, _) -> if (hit(path)) 0 else 1 }
         }
+        val shown = words.first()
         DriveList(
-            hits.sortedWith(compareBy({ !it.name.contains(word, true) }, { it.name })),
-            if (hits.isEmpty()) "网盘里翻过 $visited 个目录，没找到「$word」"
+            hits.sortedWith(compareBy({ !hit(it.name) }, { it.name })),
+            if (hits.isEmpty()) "网盘里翻过 $visited 个目录，没找到「$shown」"
             else "老版本 AList：翻了 $visited 个目录找到 ${hits.size} 个"
         )
     }
