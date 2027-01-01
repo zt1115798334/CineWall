@@ -199,7 +199,8 @@ fun SearchScreen(state: AppState) {
                     PosterCard(
                         vod = item.vod,
                         modifier = Modifier.focusRequester(requester),
-                        width = null
+                        width = null,
+                        onLongPress = { state.quickToggleFavorite(item.vod, item.site) }
                     ) {
                         state.openSources(item.vod, item.site, rowKey = item.site.key, origin = Screen.Search)
                     }

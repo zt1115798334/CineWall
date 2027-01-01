@@ -176,7 +176,14 @@ private fun WallBody(
                             }
                         }
                         itemsIndexed(historyChunks, key = { i, _ -> "history-$i" }) { _, chunk ->
-                            HistoryGridRow(chunk, columns) { entry -> state.resume(entry) }
+                            HistoryGridRow(
+                                chunk,
+                                columns,
+                                onLongPress = { entry ->
+                                    state.removeHistory(entry)
+                                    state.toast("已从观看记录删掉「${entry.name}」")
+                                }
+                            ) { entry -> state.resume(entry) }
                         }
                     }
 
@@ -188,7 +195,8 @@ private fun WallBody(
                             GridRow(
                                 items = chunk.map { it.second },
                                 columns = columns,
-                                firstFocus = req
+                                firstFocus = req,
+                                onLongPress = { vod -> state.quickToggleFavorite(vod) }
                             ) { vod ->
                                 // 卡上的 vod 已带上全部源站（sourceKeys），openSources 会先把它们摆出来
                                 val site = chunk.firstOrNull { it.second.id == vod.id && it.second.name == vod.name }?.first
@@ -221,7 +229,8 @@ private fun WallBody(
                                 GridRow(
                                     items = chunk,
                                     columns = columns,
-                                    firstFocus = if (ci == 0) firstCard else null
+                                    firstFocus = if (ci == 0) firstCard else null,
+                                    onLongPress = { vod -> state.quickToggleFavorite(vod, row.site) }
                                 ) { vod ->
                                     state.openSources(vod, row.site, rowKey = row.title, origin = Screen.Wall)
                                 }
@@ -327,6 +336,7 @@ private fun GridRow(
     items: List<Vod>,
     columns: Int,
     firstFocus: FocusRequester?,
+    onLongPress: ((Vod) -> Unit)? = null,
     onOpen: (Vod) -> Unit
 ) {
     Row(
@@ -340,7 +350,8 @@ private fun GridRow(
             PosterCard(
                 vod = vod,
                 modifier = if (index == 0 && firstFocus != null) cell.focusRequester(firstFocus) else cell,
-                width = null
+                width = null,
+                onLongPress = onLongPress?.let { cb -> { cb(vod) } }
             ) { onOpen(vod) }
         }
         repeat((columns - items.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }
@@ -348,7 +359,12 @@ private fun GridRow(
 }
 
 @Composable
-private fun HistoryGridRow(entries: List<HistoryEntry>, columns: Int, onOpen: (HistoryEntry) -> Unit) {
+private fun HistoryGridRow(
+    entries: List<HistoryEntry>,
+    columns: Int,
+    onLongPress: ((HistoryEntry) -> Unit)? = null,
+    onOpen: (HistoryEntry) -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -359,7 +375,8 @@ private fun HistoryGridRow(entries: List<HistoryEntry>, columns: Int, onOpen: (H
             PosterCard(
                 vod = entry.toVod().copy(remarks = entry.progressText()),
                 modifier = Modifier.weight(1f),
-                width = null
+                width = null,
+                onLongPress = onLongPress?.let { cb -> { cb(entry) } }
             ) { onOpen(entry) }
         }
         repeat((columns - entries.size).coerceAtLeast(0)) { Spacer(Modifier.weight(1f)) }

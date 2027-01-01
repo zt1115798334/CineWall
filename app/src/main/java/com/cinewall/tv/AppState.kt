@@ -319,6 +319,32 @@ class AppState(private val context: Context) {
         }
     }
 
+    /**
+     * 手动加一条解析站。配置里那批公共解析常整批失效，而发版要等，
+     * 所以设置页给个输入框：拿到能用的地址自己贴上就能救起播，不用换整个配置源。
+     * 返回错误文案（null = 加成功）。
+     */
+    fun addParse(name: String, url: String, type: Int = 1): String? {
+        val u = url.trim()
+        val n = name.trim().ifBlank { "自建${parses.size + 1}" }
+        if (u.isBlank()) return "先把解析地址粘上"
+        if (!u.startsWith("http://") && !u.startsWith("https://")) return "地址要以 http:// 或 https:// 开头"
+        if (parses.any { it.url.trim() == u }) return "这条地址已经在列表里了"
+        val next = parses + ParseApi(name = n, type = type.coerceIn(0, 1), url = u)
+        parses = next
+        Store.saveParsesJson(context, encodeParses(next))
+        // 新加的默认当「能用」：先别让它被健康记录提前跳过，等真起播失败再记挂。
+        runCatching { Store.markParseOk(context, n) }
+        toast("已加入解析站「$n」")
+        return null
+    }
+
+    fun removeParse(parse: ParseApi) {
+        val next = parses.filterNot { it.url.trim() == parse.url.trim() && it.name == parse.name }
+        parses = next
+        Store.saveParsesJson(context, encodeParses(next))
+    }
+
     var builtinParse by mutableStateOf(Store.builtinParse(context))
         private set
 
@@ -2058,6 +2084,38 @@ class AppState(private val context: Context) {
     fun isFavorite(vod: Vod?, site: TvSite?): Boolean {
         if (vod == null || site == null) return false
         return favorites.any { it.site.key == site.key && it.vodId == vod.id }
+    }
+
+    /** 一句轻提示（电视端/手机端都能用，不需要 Compose 的 Snackbar 宿主）。 */
+    fun toast(msg: String) {
+        runCatching {
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /**
+     * 聚合卡没带 site（墙上/搜索的 Vod 可能只记了 sourceKeys），按 sourceKeys 找回一个真实站点；
+     * 一个都找不回来（比如源站已被停用/配置换了）就返回 null，调用方就不收藏，免得存进一条点不开的记录。
+     */
+    private fun siteForVod(vod: Vod): TvSite? {
+        vod.sourceKeys.forEach { key ->
+            sites.firstOrNull { it.key == key }?.let { return it }
+        }
+        return sites.firstOrNull()
+    }
+
+    /**
+     * 长按海报「直接收藏/取消收藏」：影视仓长按海报就是这个行为，
+     * 省掉「点进详情→再点收藏」两步。不开账号也能用，数据只落在本机 SharedPreferences。
+     */
+    fun quickToggleFavorite(vod: Vod, site: TvSite? = null) {
+        val target = site ?: siteForVod(vod) ?: run {
+            toast("这部片暂时找不到可收藏的源")
+            return
+        }
+        val wasFavorite = isFavorite(vod, target)
+        toggleFavorite(vod, target)
+        toast(if (wasFavorite) "已取消收藏「${vod.name}」" else "已收藏「${vod.name}」，在「收藏·历史」里")
     }
 
     fun toggleFavorite(vod: Vod, site: TvSite) {

@@ -103,6 +103,10 @@ fun ConfigScreen(state: AppState) {
     var alistNote by remember { mutableStateOf("") }
     var alistLoginReq by remember { mutableStateOf(0) }
     var wallpaper by remember { mutableStateOf(state.wallpaperUrl) }
+    // 手动补一条解析站用：配置里那批公共解析常整批失效，发版等不起，这里能自己贴一条进去
+    var newParseName by remember { mutableStateOf("") }
+    var newParseUrl by remember { mutableStateOf("") }
+    var newParseNote by remember { mutableStateOf("") }
     var userAgent by remember { mutableStateOf(state.playerUserAgent) }
     var showHistory by remember { mutableStateOf(false) }
     // 诊断/探测日志默认收起：这段动辄几十行，铺在上面会把「数据/显示/关于与更新」顶到屏幕外
@@ -346,11 +350,74 @@ fun ConfigScreen(state: AppState) {
                     TextButton(onClick = { state.testParse(parse) }, enabled = !state.parseTesting) {
                         Text("测", color = Gold, fontSize = 12.sp)
                     }
+                    // 删：整批失效的那几条留着只会每次起播都白试一遍（健康记录过期后又会试），
+                    // 有个「删」用户就能自己把垃圾清干净。
+                    TextButton(onClick = {
+                        state.removeParse(parse)
+                        state.toast("已删掉解析站「${parse.name}」")
+                    }) {
+                        Text("删", color = TextDim, fontSize = 12.sp)
+                    }
                 }
             }
             if (state.parseTestNote.isNotBlank()) {
                 Text(state.parseTestNote, color = Color(0xFF9FB08A), fontSize = 11.sp)
             }
+        }
+
+        // 手加解析站：公共解析整批挂掉时不用等新版，粘一条能用的地址就能救起播。
+        // 放在 if(parses.isNotEmpty()) 外面——配置里一条 parses 都没有时更需要这个入口。
+        Spacer(Modifier.height(8.dp))
+        Text("加一条解析站（可选，粘地址就行）", color = TextDim, fontSize = 12.sp)
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextField(
+                value = newParseName,
+                onValueChange = { newParseName = it },
+                singleLine = true,
+                label = { Text("名字（留空自动编号）") },
+                modifier = Modifier.widthIn(max = 220.dp).fillMaxWidth(),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+            TextField(
+                value = newParseUrl,
+                onValueChange = { newParseUrl = it },
+                singleLine = true,
+                label = { Text("解析地址（type 1 POST，如 http://xx.com/api/?key=…&url=）") },
+                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = CardBg,
+                    unfocusedContainerColor = CardBg,
+                    focusedTextColor = TextMain,
+                    unfocusedTextColor = TextMain,
+                    cursorColor = Gold,
+                    focusedLabelColor = Gold,
+                    unfocusedLabelColor = TextDim
+                )
+            )
+            Button(
+                onClick = {
+                    val err = state.addParse(newParseName, newParseUrl)
+                    newParseNote = err ?: "已加入，起播会跟其他解析站一起轮着试"
+                    if (err == null) { newParseName = ""; newParseUrl = "" }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+            ) { Text("加入", fontSize = 13.sp) }
+        }
+        if (newParseNote.isNotBlank()) {
+            Text(
+                text = newParseNote,
+                color = if (newParseNote.startsWith("已加入")) Color(0xFF9FB08A) else Color(0xFFE09A72),
+                fontSize = 11.sp
+            )
         }
 
         Spacer(Modifier.height(14.dp))

@@ -188,7 +188,8 @@ fun CategoryScreen(state: AppState) {
                     PosterCard(
                         vod = vod,
                         modifier = Modifier.focusRequester(requester),
-                        width = null
+                        width = null,
+                        onLongPress = { state.quickToggleFavorite(vod, site) }
                     ) {
                         state.openSources(
                             vod, site,
