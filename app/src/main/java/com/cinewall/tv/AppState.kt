@@ -1302,7 +1302,11 @@ class AppState(private val context: Context) {
             }
             if (rows.isEmpty() && cachedRows.isNotEmpty()) {
                 rows = publishWall(cachedRows.map { row -> row.copy(items = row.items.withProxy(imgProxy)) })
-                status = "${rows.sumOf { it.items.size }} 部片 · 缓存已出 · 刷新中…"
+                // 别把 load() 刚写好的阶段文案（"拉取资源接口…"）顶掉：
+                // 缓存墙是异步出的，晚一步就会盖住真正在跑的那一步，界面上看着像卡在"刷新中"。
+                if (status.isBlank() || status == "尚未加载资源接口") {
+                    status = "${rows.sumOf { it.items.size }} 部片 · 缓存已出 · 刷新中…"
+                }
             }
         }
 
@@ -1569,39 +1573,43 @@ class AppState(private val context: Context) {
                             status = "影视墙生成失败：${e.message}"
                         }
                     }
-            } else if (spiderSites.isNotEmpty()) {
+            } else if (wallTargets.isNotEmpty()) {
                 // 已经有墙（缓存/增强墙）时也要刷新 spider 货架，但**必须照样流式**并回写进度：
                 // 之前这里是一次性的 build()，界面上从头到尾只显示「正在后台刷新…」，
                 // 用户看到的等于卡死。现在每回来一行就替换同 key 的货架、并把状态改成进度文案。
+                // 这里以前只刷 spider 站：只要缓存墙里有 1 行，9 个直连站就永远不再重试，
+                // 真机上表现为「墙长期只有一两行、其余源仿佛失效」。现在整批目标站一起刷，
+                // 谁回来就替换自己那一行，没回来的保留缓存旧行（有货的旧行不许被清掉）。
                 val live = LinkedHashMap<String, WallRow>()
                 wallSources.forEach { row -> live[row.site.key] = row }
+                var answered = 0
                 val refreshed = runCatching {
                     wallLoader.build(
-                        spiderSites,
+                        wallTargets,
                         rank = { site -> Store.siteRank(context, site.key) },
                         onStat = { key, count, picRate, ms -> recordSiteStat(key, count, picRate, ms) },
                         filmOnly = filmOnly
                     ) { row, classes ->
                         live[row.site.key] = row.copy(items = row.items.withProxy(imgProxy))
                         siteClasses = siteClasses + classes
+                        answered++
                         rows = publishWall(live.values.toList())
-                        status = "${rows.sumOf { it.items.size }} 部片 · ${wallSources.size} 源 · 后台刷新中"
+                        status = "${rows.sumOf { it.items.size }} 部片 · ${live.size} 源 · 后台刷新中" +
+                            "（${answered}/${wallTargets.size} 站已回）"
                     }
                 }.getOrNull()
                 if (refreshed != null) {
                     siteClasses = siteClasses + refreshed.classes
                     mergeSiteFilters(refreshed.filters)
                     if (refreshed.rows.isNotEmpty()) {
-                        // 只把「这次真出片」的货架算进来，避免把缓存里已经没货的旧行留下
-                        val keepKeys = refreshed.rows.map { it.site.key }.toSet()
-                        val base = wallSources.filter { it.site.key !in keepKeys }
-                        val finalRows = base + refreshed.rows.map { row ->
-                            row.copy(items = row.items.withProxy(imgProxy))
-                        }
-                        rows = publishWall(finalRows)
+                        rows = publishWall(live.values.toList())
+                        wallSources = rows
                         withContext(Dispatchers.IO) { WallCache.save(context, wallSources) }
                         status = "${rows.sumOf { row -> row.items.size }} 部片 · ${wallSources.size} 源 · 已刷新" + proxyNote()
                         catchUpWall(refreshed.failed)
+                    } else {
+                        status = "${rows.sumOf { row -> row.items.size }} 部片 · ${wallSources.size} 源" +
+                            " · 这次刷新 ${refreshed.noGood}/${refreshed.probed} 站无响应（多半是源站被墙或已关站）"
                     }
                 }
             } else if (rows.isNotEmpty()) {
