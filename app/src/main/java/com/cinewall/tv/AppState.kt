@@ -14,6 +14,7 @@ import com.cinewall.tv.data.ConfigProfile
 import com.cinewall.tv.data.ConfigLoader
 import com.cinewall.tv.data.DriveClient
 import com.cinewall.tv.data.DriveEntry
+import com.cinewall.tv.data.DriveList
 import com.cinewall.tv.data.SpiderRuntime
 import com.cinewall.tv.data.SpiderSource
 import com.cinewall.tv.data.Episode
@@ -599,16 +600,22 @@ class AppState(private val context: Context) {
         alistSearching = true
         alistNote = "正在网盘里搜「$word」…"
         scope.launch {
-            runCatching { DriveClient().alistSearch(base, token, word) }
-                .onSuccess { list ->
-                    alistHits = list.entries.filter { !it.dir && it.isVideo }
-                    alistNote = if (alistHits.isEmpty()) {
-                        list.note.ifBlank { "网盘里没搜到「$word」" }
-                    } else {
-                        "网盘里找到 ${alistHits.size} 个文件 · 点一个就播"
-                    }
-                }
-                .onFailure { alistNote = "网盘搜索失败：${it.message}" }
+            val client = DriveClient()
+            var list = runCatching { client.alistSearch(base, token, word) }
+                .getOrElse { DriveList(emptyList(), "网盘搜索失败：${it.message}") }
+            // 老版本 AList 没有 /api/fs/search（真机上直接回 search not available）：
+            // 退化成逐层扫目录，慢一点，但用户点了入口就该有结果。
+            if (list.entries.none { !it.dir && it.isVideo }) {
+                val crawl = runCatching { client.alistCrawl(base, token, word) }.getOrNull()
+                if (crawl != null && crawl.entries.isNotEmpty()) list = crawl
+                else if (list.note.isBlank() && crawl != null) list = list.copy(note = crawl.note)
+            }
+            alistHits = list.entries.filter { !it.dir && it.isVideo }
+            alistNote = if (alistHits.isEmpty()) {
+                list.note.ifBlank { "网盘里没搜到「$word」" }
+            } else {
+                "网盘里找到 ${alistHits.size} 个文件 · 点一个就播"
+            }
             alistSearching = false
         }
     }

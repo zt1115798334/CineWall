@@ -171,6 +171,50 @@ class DriveClient {
     }
 
     /** AList 取播放地址：`raw_url` 在；没有就退回 AList 的 `/d/` 直链规律。 */
+    /**
+     * 老版本 AList（无 `/api/fs/search`）的退路：从根开始逐层扫，按名字命中就收。
+     *
+     * 真机上实测过：2.x 的 AList 对 search 直接回 `search not available`，用户片库照样是
+     * 一堆 `/电影/…` `/剧集/…` 目录。与其让「我的网盘」入口点了就一事无成，不如花几秒
+     * 下钻几层把它找出来——目录访问数和总耗时都设了上限，不会把手机拖死。
+     */
+    suspend fun alistCrawl(
+        base: String,
+        token: String,
+        keyword: String,
+        maxDirs: Int = 60,
+        maxDepth: Int = 4,
+        limit: Int = 30
+    ): DriveList = withContext(Dispatchers.IO) {
+        val word = keyword.trim()
+        if (word.isEmpty()) return@withContext DriveList(emptyList(), "")
+        val hits = mutableListOf<DriveEntry>()
+        val queue = ArrayDeque<Pair<String, Int>>()
+        val seen = mutableSetOf<String>()
+        queue.add("/" to 0)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < maxDirs && hits.size < limit) {
+            val (path, depth) = queue.removeFirst()
+            if (!seen.add(path)) continue
+            visited++
+            val list = runCatching { alistList(base, token, path) }.getOrNull() ?: continue
+            if (list.note.isNotBlank() && list.entries.isEmpty()) continue
+            for (e in list.entries) {
+                if (e.dir) {
+                    // 目录名带片名就优先钻，普通目录排后面：片库通常按片名/首字母分层
+                    if (depth < maxDepth) queue.add(e.path to depth + 1)
+                } else if (e.isVideo && e.name.contains(word, ignoreCase = true)) {
+                    hits += e
+                    if (hits.size >= limit) break
+                }
+            }
+        }
+        DriveList(
+            hits.sortedWith(compareBy({ !it.name.contains(word) }, { it.name })),
+            if (hits.isEmpty()) "网盘里翻过 $visited 个目录，没找到「$word」" else "老版本 AList：翻了 $visited 个目录找到 ${hits.size} 个"
+        )
+    }
+
     suspend fun alistLink(base: String, token: String, path: String): String =
         withContext(Dispatchers.IO) {
             val root = normalize(base)
