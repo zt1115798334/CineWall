@@ -268,14 +268,28 @@ class CmsClient {
         .trim()
 
     /**
-     * 带缓存的 DNS：公共 DNS 优先，系统 DNS 兜底。
-     * 缓存是为了不让每次请求都去问一遍 UDP（一次查询在弱网下能到 3s），
-     * TTL 取 10 分钟——采集站换 IP 不频繁，够用。
+     * 带缓存的 DNS：**系统 DNS 优先**，公共 DNS 只在系统失败或答案明显被污染时兜底。
+     *
+     * 以前是反过来的（DoH → UDP 公共 DNS → 系统）。在真机上这是灾难：
+     * DoH 端点整批不可达，一次解析要走「多个 DoH 端点 × 4s 连接 + 4s 读」再走
+     * 「4 个 UDP 服务器 × 3s」，光解析就能吃掉 12~20s；而 OkHttp 的 callTimeout(18s)
+     * 是含解析的总闸，结果**每个站点都是 InterruptedIOException: timeout**。
+     * 同一台平板上系统 curl 却是 200 —— 差别只在解析。
+     * 现在改成：系统解析 2ms 就答对就直接用，公共 DNS 只做兜底，且总预算 2s。
      */
     private object CachedDns : Dns {
 
         private const val TTL_MS = 10 * 60 * 1000L
+
+        /** 兜底解析（DoH + UDP 公共 DNS）的总时间预算：超了就当没查到，用系统结果。 */
+        private const val ALT_BUDGET_MS = 2_000L
+
         private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<List<InetAddress>, Long>>()
+
+        private val pool: java.util.concurrent.ExecutorService =
+            java.util.concurrent.Executors.newCachedThreadPool { r ->
+                Thread(r, "cinewall-dns").also { it.isDaemon = true }
+            }
 
         override fun lookup(hostname: String): List<InetAddress> {
             val now = System.currentTimeMillis()
@@ -283,18 +297,56 @@ class CmsClient {
                 if (now - at < TTL_MS && ips.isNotEmpty()) return ips
             }
 
-            val merged = LinkedHashSet<InetAddress>()
-            // 顺序即优先级：DoH（防劫持）→ UDP 公共 DNS → 系统 DNS（内网域名只有它解得出）。
-            // DoH 已经答出地址时就不再走 UDP（4 个服务器最多能耗 12s），只补一次系统结果当备用路由。
-            val doh = runCatching { DohDns.lookup(hostname) }.getOrNull().orEmpty()
-            merged.addAll(doh)
-            if (doh.isEmpty()) {
-                runCatching { PubDns.lookup(hostname) }.getOrNull()?.let { merged.addAll(it) }
+            val system = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrNull().orEmpty()
+            if (system.isNotEmpty() && system.none { poisoned(it) }) {
+                cache[hostname] = system to now
+                return system
             }
-            runCatching { Dns.SYSTEM.lookup(hostname) }.getOrNull()?.let { merged.addAll(it) }
+
+            // 系统没答案，或给的是"能连但连不通"的污染地址：限时问一次公共 DNS。
+            val alt = altLookup(hostname)
+            val merged = LinkedHashSet<InetAddress>()
+            alt.forEach { merged.add(it) }
+            system.forEach { merged.add(it) }
             val result = merged.toList()
             if (result.isNotEmpty()) cache[hostname] = result to now
             return result
+        }
+
+        private fun altLookup(hostname: String): List<InetAddress> {
+            val task = pool.submit(
+                java.util.concurrent.Callable {
+                    val doh = runCatching { DohDns.lookup(hostname) }.getOrNull().orEmpty()
+                    if (doh.isNotEmpty()) doh
+                    else runCatching { PubDns.lookup(hostname) }.getOrNull().orEmpty()
+                }
+            )
+            return runCatching {
+                task.get(ALT_BUDGET_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }.getOrElse {
+                task.cancel(true)
+                emptyList()
+            }
+        }
+
+        /**
+         * 已知的「污染答案」网段：这些 IP 属于 Google/Facebook 等境外大站，
+         * 出现在采集站域名下必然是劫持。命中就不用系统结果，改问公共 DNS。
+         */
+        private fun poisoned(ip: InetAddress): Boolean {
+            val b = ip.address
+            if (b.size != 4) return false
+            val a = b[0].toInt() and 0xFF
+            val c = b[1].toInt() and 0xFF
+            val d = b[2].toInt() and 0xFF
+            return (a == 108 && c == 160) ||
+                (a == 69 && c == 63) ||
+                (a == 8 && c == 7 && d == 198) ||
+                (a == 243 && c == 185 && d == 187) ||
+                (a == 31 && c == 13 && d == 68) ||
+                (a == 46 && c == 82 && d == 183) ||
+                (a == 59 && c == 24 && d == 169) ||
+                (a == 203 && c == 98 && d == 4)
         }
     }
 }
