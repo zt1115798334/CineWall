@@ -206,6 +206,11 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
         // 把名单交出去，让调用方稍后在后台单独再跑一轮。
         val answered = results.map { it.site.key }.toSet()
         val failed = (http + spiders).filter { it.key !in answered }
+        // 被首屏收尾甩下的站也要给个说法：它们不是「没片」，是「这一轮没等到」。
+        // 后台补收（retry）会覆盖成真实原因（超时/HTTP 码/分类空）。
+        failed.forEach { site ->
+            onFail?.let { cb -> runCatching { cb(site.key, "没赶上这一轮（后台补收中）") } }
+        }
         WallBuild(
             rows,
             classes,
@@ -337,7 +342,9 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
     suspend fun retry(
         sites: List<TvSite>,
         perRow: Int = 30,
-        onStat: ((String, Int, Int, Long) -> Unit)? = null
+        onStat: ((String, Int, Int, Long) -> Unit)? = null,
+        /** 补收也失败时上报原因：不然设置页永远停在「没赶上这一轮」。 */
+        onFail: ((String, String) -> Unit)? = null
     ): List<WallRow> = coroutineScope {
         sites.chunked(SPIDER_BATCH).flatMap { batch ->
             batch.map { site ->
@@ -353,6 +360,13 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
                                 probe?.picRate ?: 0,
                                 System.currentTimeMillis() - t0
                             )
+                        }
+                    }
+                    if (probe == null || probe.row == null) {
+                        onFail?.let { cb ->
+                            runCatching {
+                                cb(site.key, probe?.err?.ifBlank { "补收仍无片" } ?: "补收超时")
+                            }
                         }
                     }
                     probe?.row

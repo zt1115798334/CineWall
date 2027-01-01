@@ -1711,7 +1711,11 @@ class AppState(private val context: Context) {
         scope.launch {
             val got = runCatching {
                 withContext(Dispatchers.IO) {
-                    wallLoader.retry(targets) { key, count, picRate, ms -> recordSiteStat(key, count, picRate, ms) }
+                    wallLoader.retry(
+                        targets,
+                        onStat = { key, count, picRate, ms -> recordSiteStat(key, count, picRate, ms) },
+                        onFail = { key, reason -> runCatching { Store.saveSiteError(context, key, reason) } }
+                    )
                 }
             }.getOrDefault(emptyList())
             if (got.isNotEmpty()) {
