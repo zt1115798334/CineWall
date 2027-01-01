@@ -607,6 +607,18 @@ fun ConfigScreen(state: AppState) {
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "直播源可留空：直播页点「一键内置直播源」会自动试几条公开列表（免账号），存下能通的那一条。",
+                color = TextDim, fontSize = 12.sp
+            )
+            Spacer(Modifier.weight(1f))
+            Button(
+                onClick = { liveUrl = com.cinewall.tv.data.LiveSource.BUILTIN_CANDIDATES.first() },
+                colors = ButtonDefaults.buttonColors(containerColor = CardBg, contentColor = Gold)
+            ) { Text("填入内置直播源", fontSize = 13.sp) }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             TextField(
                 value = skipIntro,
                 onValueChange = { skipIntro = it.filter { c -> c.isDigit() }.take(3) },

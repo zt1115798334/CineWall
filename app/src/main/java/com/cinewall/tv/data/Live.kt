@@ -24,6 +24,22 @@ data class LiveChannel(val name: String, val group: String, val url: String)
 
 object LiveSource {
 
+    /**
+     * 内置直播源候选：**都不需要任何账号**，国内外公开的 IPTV 聚合列表。
+     *
+     * 影视仓开箱就有直播可看，我们原来的空态只有一句「去设置里填 m3u」——
+     * 用户手里根本没有可用的 m3u，等于直播这页不存在。这里给几条公开列表，
+     * 起播前按顺序试，谁先解析出频道就用谁（网络不同，能通的也不同，
+     * 所以只认「解析出非空频道」这个结果，不迷信某一条）。全部不通就如实报错，
+     * 绝不写死一个可能已经挂掉的地址。
+     */
+    val BUILTIN_CANDIDATES = listOf(
+        "https://iptv-org.github.io/iptv/countries/cn.m3u",
+        "https://cdn.jsdelivr.net/gh/iptv-org/iptv@master/streams/cn.m3u",
+        "https://fastly.jsdelivr.net/gh/iptv-org/iptv@master/streams/cn.m3u",
+        "https://gcore.jsdelivr.net/gh/iptv-org/iptv@master/streams/cn.m3u"
+    )
+
     fun parse(raw: String): List<LiveChannel> {
         val text = raw.trim()
         if (text.isEmpty()) return emptyList()

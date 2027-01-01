@@ -2092,6 +2092,12 @@ class AppState(private val context: Context) {
         Library.saveFavorites(context, favorites)
     }
 
+    /** 清空收藏（收藏页「清空收藏」按钮）：只动收藏，观看记录不受影响。 */
+    fun clearFavorites() {
+        favorites = emptyList()
+        Library.saveFavorites(context, favorites)
+    }
+
     // ------------------------------------------------------------------ 备份 / 恢复 / 数据维护
 
     /** 设置页「备份与恢复」那一行显示的结论（成功路径、文件位置、条数）。 */

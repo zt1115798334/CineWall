@@ -65,7 +65,7 @@ fun LiveScreen(state: AppState) {
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val liveUrl = remember { Store.liveUrl(context) }
+    var liveUrl by remember { mutableStateOf(Store.liveUrl(context)) }
     val epgUrl = remember { Store.epgUrl(context) }
 
     var channels by remember { mutableStateOf<List<LiveChannel>>(emptyList()) }
@@ -77,6 +77,36 @@ fun LiveScreen(state: AppState) {
     var favs by remember { mutableStateOf(Store.liveFavorites(context)) }
     var sheetChannel by remember { mutableStateOf<LiveChannel?>(null) }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var fetchingBuiltin by remember { mutableStateOf(false) }
+
+    /**
+     * 一键内置直播源：按顺序试几条公开列表，谁先解析出频道就存谁。
+     * 不需要账号、不需要用户手里有 m3u —— 这是「直播页开箱能用」唯一靠谱的做法。
+     */
+    fun fillBuiltin() {
+        if (fetchingBuiltin) return
+        fetchingBuiltin = true
+        note = "正在试几条公开直播源…"
+        scope.launch {
+            var hit: String? = null
+            for (candidate in LiveSource.BUILTIN_CANDIDATES) {
+                val text = runCatching { CmsClient().raw(candidate) }.getOrNull()
+                if (text.isNullOrBlank()) continue
+                if (LiveSource.parse(text).isNotEmpty()) {
+                    hit = candidate
+                    break
+                }
+            }
+            fetchingBuiltin = false
+            if (hit == null) {
+                note = "几条公开直播源这会儿都拉不到（网络可能把它们拦了）。可以自己填一个 m3u 地址。"
+            } else {
+                liveUrl = hit
+                Store.saveLiveUrl(context, hit)
+                note = ""
+            }
+        }
+    }
 
     // 「正在播」需要跟着时间走：30 秒一刷，跨整点自动切到下一个节目
     LaunchedEffect(Unit) {
@@ -206,10 +236,21 @@ fun LiveScreen(state: AppState) {
 
         if (visible.isEmpty() && !loading) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    if (liveUrl.isBlank()) "还没有直播源，去设置里填一个 m3u 地址" else "没有频道",
-                    color = TextDim, fontSize = 15.sp
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        if (liveUrl.isBlank()) "还没有直播源：可以直接用内置的公开列表，也能自己填 m3u" else "没有频道",
+                        color = TextDim, fontSize = 15.sp
+                    )
+                    if (liveUrl.isBlank() || fetchingBuiltin) {
+                        Spacer(Modifier.height(14.dp))
+                        TextButton(onClick = { fillBuiltin() }, enabled = !fetchingBuiltin) {
+                            Text(
+                                if (fetchingBuiltin) "正在试公开直播源…" else "一键内置直播源（公开列表，免账号）",
+                                color = Gold, fontSize = 15.sp
+                            )
+                        }
+                    }
+                }
             }
         } else {
             LazyColumn(

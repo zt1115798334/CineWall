@@ -3,7 +3,9 @@ package com.cinewall.tv.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -39,11 +41,19 @@ import com.cinewall.tv.data.Vod
  * [width] 传 null 表示「铺满单元格」——栅格页用它，避免固定宽度在窄屏溢出、
  * 在超宽屏留出大片空档；横向滚动行里仍传固定宽度（LazyRow 需要确定尺寸）。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PosterCard(
     vod: Vod,
     modifier: Modifier = Modifier,
     width: Dp? = 158.dp,
+    /**
+     * 长按动作（可空）。影视仓那种「长按海报直接收藏/删记录」就是它，
+     * 不传就是纯点击，行为和老版本一模一样。
+     * 注意它必须排在 [onClick] 前面：尾随 lambda 绑的是最后一个参数，
+     * 放到后面会把现有的 `PosterCard(...) { … }` 全绑到长按上（编译直接报 onClick 缺失）。
+     */
+    onLongPress: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -61,7 +71,10 @@ fun PosterCard(
                 color = if (focused) Gold else Color.Transparent,
                 shape = RoundedCornerShape(10.dp)
             )
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongPress
+            )
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).background(Color(0xFF101014))) {
             // 底层永远先铺一张占位：pic 为空、或者图床 403/超时，露出来的也是「片名首字 + 暗渐变」，

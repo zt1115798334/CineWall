@@ -64,7 +64,11 @@ fun LibraryScreen(state: AppState) {
         LazyColumn(contentPadding = PaddingValues(bottom = Ui.pagePad)) {
             if (state.history.isNotEmpty()) {
                 item {
-                    SectionHeader("继续观看", "${state.history.size} 条") { state.clearHistory() }
+                    SectionHeader(
+                        title = "继续观看",
+                        count = "${state.history.size} 条 · 长按单张可删",
+                        actionLabel = "清空历史"
+                    ) { state.clearHistory() }
                 }
                 item {
                     LazyRow(
@@ -74,8 +78,10 @@ fun LibraryScreen(state: AppState) {
                         items(state.history) { entry ->
                             PosterCard(
                                 vod = entry.toVod().copy(remarks = entry.progressText()),
-                                width = Ui.rowCard
-                            ) { state.resume(entry) }
+                                width = Ui.rowCard,
+                                onClick = { state.resume(entry) },
+                                onLongPress = { state.removeHistory(entry) }
+                            )
                         }
                     }
                 }
@@ -83,7 +89,11 @@ fun LibraryScreen(state: AppState) {
             if (state.favorites.isNotEmpty()) {
                 item {
                     Spacer(Modifier.height(20.dp))
-                    SectionHeader("我的收藏", "${state.favorites.size} 部")
+                    SectionHeader(
+                        title = "我的收藏",
+                        count = "${state.favorites.size} 部 · 长按可取消收藏",
+                        actionLabel = "清空收藏"
+                    ) { state.clearFavorites() }
                 }
                 item {
                     LazyRow(
@@ -91,9 +101,12 @@ fun LibraryScreen(state: AppState) {
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         items(state.favorites) { favorite ->
-                            PosterCard(vod = favorite.toVod(), width = Ui.rowCard) {
-                                state.openDetail(favorite.toVod(), favorite.site.toSite())
-                            }
+                            PosterCard(
+                                vod = favorite.toVod(),
+                                width = Ui.rowCard,
+                                onClick = { state.openDetail(favorite.toVod(), favorite.site.toSite()) },
+                                onLongPress = { state.removeFavorite(favorite) }
+                            )
                         }
                     }
                 }
@@ -103,7 +116,12 @@ fun LibraryScreen(state: AppState) {
 }
 
 @Composable
-private fun SectionHeader(title: String, count: String, action: (() -> Unit)? = null) {
+private fun SectionHeader(
+    title: String,
+    count: String,
+    actionLabel: String = "清空历史",
+    action: (() -> Unit)? = null
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(start = Ui.pagePad, end = Ui.pagePad, top = 8.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -113,7 +131,7 @@ private fun SectionHeader(title: String, count: String, action: (() -> Unit)? = 
         Text(count, color = TextDim, fontSize = 12.sp)
         Spacer(Modifier.weight(1f))
         if (action != null) {
-            TextButton(onClick = action) { Text("清空历史", color = TextDim, fontSize = 12.sp) }
+            TextButton(onClick = action) { Text(actionLabel, color = TextDim, fontSize = 12.sp) }
         }
     }
 }
