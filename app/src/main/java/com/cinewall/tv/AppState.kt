@@ -605,8 +605,13 @@ class AppState(private val context: Context) {
             .trim()
         val han = Regex("\\p{IsHan}{2,}").findAll(cleaned)
             .map { it.value }.maxByOrNull { it.length }
+        // 「007系列电影合集」这种数字打头的片名，纯中英分段会切掉前面的 007，
+        // 拿去文件名里匹配就偏了；数字+汉字连在一起的整段更像片库命名。
+        val mixed = Regex("[0-9]+\\p{IsHan}[\\p{IsHan}0-9]*|\\p{IsHan}[\\p{IsHan}0-9]*[0-9]+")
+            .findAll(cleaned).map { it.value }.maxByOrNull { it.length }
         val latin = Regex("[A-Za-z][A-Za-z0-9 '\u2019.\\-]{2,}").findAll(cleaned)
             .map { it.value.trim() }.maxByOrNull { it.length }
+        mixed?.let { out += it }
         han?.let {
             out += it
             if (it.length > 4) out += it.substring(0, 4)
