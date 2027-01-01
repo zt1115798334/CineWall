@@ -589,6 +589,32 @@ class AppState(private val context: Context) {
         alistNote = ""
     }
 
+
+    /**
+     * 片名拆词：一份片名里塞了中文名 + 英文名 + 年份/字幕组的，搜网盘时很难整串命中。
+     * 这里给出「原名 → 去括号 → 最长中文段 → 中文前 4 字 → 最长英文段」几个候选，
+     * 按命中概率从高到低排，`searchAlist` 逐个试。
+     */
+    private fun alistKeywords(name: String): List<String> {
+        val raw = name.trim()
+        if (raw.isEmpty()) return emptyList()
+        val out = LinkedHashSet<String>()
+        out += raw
+        val cleaned = raw.replace(Regex("""[（(【\\[].*?[）)】\\]]"""), " ")
+            .replace('　', ' ')
+            .trim()
+        val han = Regex("""\\p{IsHan}{2,}""").findAll(cleaned)
+            .map { it.value }.maxByOrNull { it.length }
+        val latin = Regex("""[A-Za-z][A-Za-z0-9 '’\\-]{2,}""").findAll(cleaned)
+            .map { it.value.trim() }.maxByOrNull { it.length }
+        han?.let {
+            out += it
+            if (it.length > 4) out += it.substring(0, 4)
+        }
+        latin?.let { out += it }
+        return out.toList()
+    }
+
     fun searchAlist(keyword: String) {
         val base = Store.alistUrl(context).trim().trimEnd('/')
         val token = Store.alistToken(context).trim()
@@ -600,14 +626,26 @@ class AppState(private val context: Context) {
         alistKeyword = word
         alistSearching = true
         alistNote = "正在网盘里搜「$word」…"
+        val words = alistKeywords(word)
         scope.launch {
             val client = DriveClient()
-            var list = runCatching { client.alistSearch(base, token, word) }
-                .getOrElse { DriveList(emptyList(), "网盘搜索失败：${it.message}") }
+            // 站里的片名是「阿凡达水之道AvatarTheWayofWater」这种中英混排，片库文件名却是
+            // 「阿凡达：水之道.Avatar.2022.mkv」——拿整串去搜永远 0 命中。所以把它拆成
+            // 中文段 / 英文段 / 中文前 4 字，逐个试，谁先有视频就算谁。
+            var list = DriveList(emptyList(), "")
+            for (w in words) {
+                val r = runCatching { client.alistSearch(base, token, w) }.getOrNull() ?: continue
+                if (r.entries.any { !it.dir && it.isVideo }) {
+                    list = r
+                    break
+                }
+                if (list.note.isBlank()) list = r
+            }
             // 老版本 AList 没有 /api/fs/search（真机上直接回 search not available）：
             // 退化成逐层扫目录，慢一点，但用户点了入口就该有结果。
             if (list.entries.none { !it.dir && it.isVideo }) {
-                val crawl = runCatching { client.alistCrawl(base, token, word) }.getOrNull()
+                val searchTerm = words.getOrNull(1) ?: word
+                val crawl = runCatching { client.alistCrawl(base, token, searchTerm) }.getOrNull()
                 // 扫过就要说扫的结果：0 命中时把「search not available」这类接口错误话
                 // 换成「翻了 N 个目录没找到」，用户才知道是片库真没有，不是 App 坏了。
                 if (crawl != null) {
