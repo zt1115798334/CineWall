@@ -551,8 +551,19 @@ class AppState(private val context: Context) {
      * 站点随首页下发的 `filters`（key=站点 key）。配置里没写 filters 的 spider 站靠它出筛选条：
      * 影视仓对这类站照样有「地区/年份/类型」，不做就等于少一半可用性。
      */
-    var siteFilters by mutableStateOf<Map<String, String>>(emptyMap())
+    var siteFilters by mutableStateOf(Store.siteFilters(context))
         private set
+
+    /**
+     * 合并一批站点 filters 并落盘。冷启动直接读盘，所以哪怕墙还在刷新，
+     * 分类页的「地区/年份」也是现成的——不用干等那 20 多秒。
+     */
+    private fun mergeSiteFilters(incoming: Map<String, String>) {
+        if (incoming.isEmpty()) return
+        val merged = siteFilters + incoming
+        siteFilters = merged
+        Store.saveSiteFilters(context, merged)
+    }
 
     var loading by mutableStateOf(false)
         private set
@@ -1500,7 +1511,7 @@ class AppState(private val context: Context) {
                         val finalRows = built.rows.map { row -> row.copy(items = row.items.withProxy(imgProxy)) }
                         rows = publishWall(finalRows)
                         siteClasses = siteClasses + built.classes
-                        siteFilters = siteFilters + built.filters
+                        mergeSiteFilters(built.filters)
                         withContext(Dispatchers.IO) { WallCache.save(context, wallSources) }
                         status = "${rows.sumOf { row -> row.items.size }} 部片 · ${wallSources.size} 源" +
                             (if (built.noGood > 0) " · ${built.noGood}/${built.probed} 无响应" else "") +
@@ -1540,7 +1551,7 @@ class AppState(private val context: Context) {
                 }.getOrNull()
                 if (refreshed != null) {
                     siteClasses = siteClasses + refreshed.classes
-                    siteFilters = siteFilters + refreshed.filters
+                    mergeSiteFilters(refreshed.filters)
                     if (refreshed.rows.isNotEmpty()) {
                         // 只把「这次真出片」的货架算进来，避免把缓存里已经没货的旧行留下
                         val keepKeys = refreshed.rows.map { it.site.key }.toSet()

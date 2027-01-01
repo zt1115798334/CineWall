@@ -64,6 +64,13 @@ object Store {
     /** 直播频道健康记录：上次播不动的 m3u8 地址，播放成功一次就删掉。 */
     private const val KEY_LIVE_BAD = "live_bad"
 
+    /**
+     * 各站点自带的 filters（分类页「地区/年份/类型」那排）。
+     * 存盘的理由：它随影视墙刷新一起下发，冷启动到刷新完的这 20 多秒里，
+     * 先进「分类」的用户看到的是一排空白——等于这功能没做。
+     */
+    private const val KEY_SITE_FILTERS = "site_filters"
+
     private fun sp(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     fun configUrl(context: Context): String = sp(context).getString(KEY_CONFIG, "").orEmpty()
@@ -576,6 +583,28 @@ object Store {
     }
 
     /** 上次播不动的直播频道（按地址记）：下次进直播页把它们排到最后并标「上次不通」。 */
+    /** 站点 filters：一行一条 `key|{"1":[…]}`，key 是站点 key，后面是原样 JSON。 */
+    fun siteFilters(context: Context): Map<String, String> {
+        val raw = sp(context).getString(KEY_SITE_FILTERS, "").orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        raw.split('\n').forEach { line ->
+            val cut = line.indexOf('|')
+            if (cut <= 0 || cut >= line.length - 1) return@forEach
+            out[line.substring(0, cut).trim()] = line.substring(cut + 1)
+        }
+        return out
+    }
+
+    fun saveSiteFilters(context: Context, filters: Map<String, String>) {
+        // 只留真正有内容的，且给个上限：换接口后旧站的 filters 别无限堆着
+        val text = filters.entries
+            .filter { it.key.isNotBlank() && it.value.isNotBlank() }
+            .takeLast(200)
+            .joinToString("\n") { "${it.key}|${it.value}" }
+        sp(context).edit().putString(KEY_SITE_FILTERS, text).apply()
+    }
+
     fun liveBad(context: Context): Set<String> {
         val raw = sp(context).getString(KEY_LIVE_BAD, "").orEmpty()
         if (raw.isBlank()) return emptySet()

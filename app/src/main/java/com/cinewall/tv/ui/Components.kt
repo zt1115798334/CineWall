@@ -21,6 +21,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,10 +67,49 @@ fun PosterCard(
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(targetValue = if (focused) 1.08f else 1f, label = "posterScale")
 
+    // 遥控器长按：combinedClickable 只认触摸，电视上按住 OK 只会当普通点击，
+    // 「长按海报直接收藏」在盒子/电视上等于没做。这里自己计时：按下 0.5 秒算长按，
+    // 长按已经触发就把抬键吃掉，免得松手时又当成一次点击跳进详情。
+    val holdScope = rememberCoroutineScope()
+    var holdStart by remember { mutableStateOf(0L) }
+    var holdFired by remember { mutableStateOf(false) }
+
     Column(
         modifier = modifier
             .then(if (width == null) Modifier.fillMaxWidth() else Modifier.width(width))
             .onFocusChanged { focused = it.isFocused }
+            .onPreviewKeyEvent { event ->
+                if (onLongPress == null) return@onPreviewKeyEvent false
+                val isCenter = event.key == Key.DirectionCenter ||
+                    event.key == Key.Enter || event.key == Key.NumPadEnter
+                if (!isCenter) return@onPreviewKeyEvent false
+                when (event.type) {
+                    KeyEventType.KeyDown -> {
+                        // 按住不放会连发 KeyDown，只认第一次
+                        if (holdStart == 0L) {
+                            holdStart = System.currentTimeMillis()
+                            holdFired = false
+                            val cb = onLongPress
+                            holdScope.launch {
+                                delay(500)
+                                if (holdStart != 0L && !holdFired) {
+                                    holdFired = true
+                                    runCatching { cb() }
+                                }
+                            }
+                        }
+                        false
+                    }
+                    KeyEventType.KeyUp -> {
+                        holdStart = 0L
+                        if (holdFired) {
+                            holdFired = false
+                            true // 吃掉抬键：不要再多跳一次详情
+                        } else false
+                    }
+                    else -> false
+                }
+            }
             .scale(scale)
             .clip(RoundedCornerShape(10.dp))
             .background(CardBg)
