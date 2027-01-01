@@ -6,18 +6,17 @@ package com.cinewall.tv.data
  * 为什么要有这个：像饭太硬那种仓，99 个站点全是 type 3 加固 spider，
  * 一旦设备的 CPU 架构和包里的 `wexguard_v*.so` 不匹配（x86 平板/盒子几乎必然），
  * 影视墙就是 0 行 —— 用户看到的就是「没有影视资源」。
- * 这里放几家用标准苹果 CMS 协议的站点，走 type 1 HTTP 直连，任何架构都能出片。
+ * 这里的内置源全部是标准苹果 CMS 采集站（type 1 JSON / type 0 XML），HTTP 直连，任何架构都能出片。
  *
- * 设置页里填 `builtin://four` / `builtin://multi`（或直接把对应 JSON 粘进「资源接口」）即可。
+ * 地址都是 2027-01 在本机实测过的：`ac=list` 有 total、`ac=detail&ids=` 能解出真播放地址。
  */
 object BuiltinSources {
 
     const val KEY_FOUR = "builtin://four"
 
     /**
-     * 多仓合集：`sites` 里是 4 家直连 CMS（保底，任何设备都能出片），
-     * `urls` 里是 3 个公开多仓（会再展开成各自的一批单仓 → 电影/电视/短剧/动漫）。
-     * 一条地址就能同时挂「直连站 + 别人的多仓」，不用让用户拼多条。
+     * 多仓合集：`sites` 里是实测存活的直连 CMS（保底，任何设备都能出片），
+     * `urls` 里是公开多仓（会再展开成各自的一批单仓）。一条地址就能同时挂两类源。
      */
     const val KEY_MULTI = "builtin://multi"
 
@@ -45,12 +44,16 @@ object BuiltinSources {
     {"key":"ffzy","name":"非凡资源","type":1,"api":"http://api.ffzyapi.com/api.php/provide/vod/","searchable":1,"quickSearch":1},
     {"key":"wujin","name":"无尽资源","type":1,"api":"https://api.wujinapi.me/api.php/provide/vod/","searchable":1,"quickSearch":1},
     {"key":"dytt","name":"电影天堂","type":1,"api":"https://caiji.dyttzyapi.com/api.php/provide/vod/","searchable":1,"quickSearch":1},
-    {"key":"uku","name":"UKU 资源","type":1,"api":"https://api.ukuapi.com/api.php/provide/vod/","searchable":1,"quickSearch":1}
+    {"key":"uku","name":"UKU 资源","type":1,"api":"https://api.ukuapi.com/api.php/provide/vod/","searchable":1,"quickSearch":1},
+    {"key":"lzi","name":"量子资源","type":1,"api":"https://cj.lziapi.com/api.php/provide/vod/","searchable":1,"quickSearch":1},
+    {"key":"maotai","name":"茅台资源","type":1,"api":"https://caiji.maotaizy.cc/api.php/provide/vod/","searchable":1,"quickSearch":1},
+    {"key":"xinlang","name":"新浪资源","type":1,"api":"https://api.xinlangapi.com/xinlangapi.php/provide/vod/","searchable":1,"quickSearch":1},
+    {"key":"yzzy","name":"优质资源","type":1,"api":"https://api.yzzy-api.com/inc/apijson.php/provide/vod/","searchable":1,"quickSearch":1},
+    {"key":"zy1080","name":"1080 资源（XML）","type":0,"api":"https://api.1080zyku.com/inc/api.php/provide/vod/","searchable":1,"quickSearch":1}
   ],
   "urls": [
-    {"name":"合集A·鹏九系","url":"https://raw.githubusercontent.com/mcp2016/TVBox/main/urls.json"},
-    {"name":"合集B·cnliux","url":"https://raw.githubusercontent.com/cnliux/cnliux.github.io/main/tvbox.json"},
-    {"name":"合集C·tvbox18","url":"https://raw.githubusercontent.com/qirenzhidao/tvbox18/main/tvbox.json"}
+    {"name":"多仓·鹏九系","url":"https://mcp2016.github.io/TVBox/pj.json"},
+    {"name":"多仓·szyyds","url":"https://szyyds.cn/tv/x.json"}
   ]
 }
 """

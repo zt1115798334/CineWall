@@ -226,7 +226,7 @@ fun ConfigScreen(state: AppState) {
                 configUrl = BuiltinSources.KEY_MULTI
                 state.saveConfig(BuiltinSources.KEY_MULTI, serverUrl)
             }) {
-                Text("多仓合集（直连站 + 3 个公开多仓）", color = TextDim, fontSize = 13.sp)
+                Text("多仓合集（9 站直连 + 2 个公开多仓）", color = TextDim, fontSize = 13.sp)
             }
             TextButton(onClick = { state.navigate(Screen.Wall) }) {
                 Text("返回影视墙", color = Gold, fontSize = 14.sp)
