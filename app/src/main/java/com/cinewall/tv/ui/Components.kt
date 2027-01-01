@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +67,19 @@ fun PosterCard(
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(targetValue = if (focused) 1.08f else 1f, label = "posterScale")
+
+    // 图上哪来：自己的 pic 优先，空/坏就回海报库按片名取一张（库有更新会自动重算）。
+    // 都不行就喊一声让后台去补 —— 这样「继续观看」里那张只有首字的卡也会自己长出封面，
+    // 不用等用户把这部片在墙上再刷一遍。
+    val posterTick = com.cinewall.tv.data.PosterStore.version
+    val pic = remember(vod.pic, vod.name, posterTick) {
+        com.cinewall.tv.data.PosterStore.resolve(vod.name, vod.pic)
+    }
+    LaunchedEffect(pic.isBlank(), vod.name) {
+        if (pic.isBlank() && vod.name.isNotBlank()) {
+            runCatching { com.cinewall.tv.data.PosterStore.request?.invoke(vod) }
+        }
+    }
 
     // 遥控器长按：combinedClickable 只认触摸，电视上按住 OK 只会当普通点击，
     // 「长按海报直接收藏」在盒子/电视上等于没做。这里自己计时：按下 0.5 秒算长按，
@@ -137,9 +151,9 @@ fun PosterCard(
             // 底层永远先铺一张占位：pic 为空、或者图床 403/超时，露出来的也是「片名首字 + 暗渐变」，
             // 而不是一块纯黑——一整面墙几十个黑格子看起来就像 App 挂了。
             PosterFallback(vod.name)
-            if (vod.pic.isNotBlank()) {
+            if (pic.isNotBlank()) {
                 AsyncImage(
-                    model = vod.pic,
+                    model = pic,
                     contentDescription = vod.name,
                     contentScale = ContentScale.Crop,
                     // 图「有地址但拉不动」（图床 403、地址过期）时记一笔：

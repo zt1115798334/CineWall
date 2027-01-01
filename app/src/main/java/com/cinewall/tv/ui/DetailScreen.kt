@@ -60,7 +60,9 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.cinewall.tv.AppState
 import com.cinewall.tv.Screen
+import com.cinewall.tv.data.Netdisk
 import com.cinewall.tv.data.PlayParser
+import com.cinewall.tv.data.QuarkShare
 import com.cinewall.tv.data.Store
 
 /**
@@ -363,13 +365,52 @@ fun DetailScreen(state: AppState) {
                     }
                 }
             } else {
-                // 饭太硬上花卷/多多/剧透这些站，线路上挂的是网盘指令（qsvip-/xfy-），
-                // 只有登录夸克才换得出直链。以前这里一句提示都没有，用户只会看到播放一直转圈。
+                // 线路地址的**形态**决定该说哪句话，别一刀切：
+                //   ① 网盘指令（花卷/多多那类私有协议）→ 只有登录夸克才换得出直链；
+                //   ② 网盘分享/文件 → 要先去对应网盘登录或填凭证；
+                //   ③ 普通网页分享（v.qq.com 这类）→ 点集数会自动解析，说成「要登录夸克」就是错的。
+                // 以前只有第 ① 种文案，且条件是「这条线路一个地址都看着不像流地址」，
+                // 于是切到「腾讯视频」这种网页分享线路时还挂着那句夸克提示（真机 0.36.4 的观感 bug）。
                 val ctx = LocalContext.current
-                val needQuark = remember(vod.id, lines.size, selectedLine.name) {
-                    selectedLine.episodes.isNotEmpty() &&
-                        selectedLine.episodes.none { PlayParser.looksPlayable(it.url) } &&
-                        Store.quarkCookie(ctx).isBlank()
+                val epUrls = remember(vod.id, lines.size, selectedLine.name, lineIndex) {
+                    selectedLine.episodes.map { it.url }
+                }
+                val hasDirective = remember(epUrls) { epUrls.any { QuarkShare.parse(it) != null } }
+                val diskKind = remember(epUrls) { epUrls.firstNotNullOfOrNull { Netdisk.kindOf(it) } }
+                val anyPlayable = remember(epUrls) { epUrls.any { PlayParser.looksPlayable(it) } }
+                val needQuark = hasDirective && Store.quarkCookie(ctx).isBlank()
+                val needDisk = !hasDirective && diskKind != null && !anyPlayable
+                val needParse = epUrls.isNotEmpty() && !anyPlayable && !hasDirective && diskKind == null
+                if (needDisk) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    ) {
+                        Text(
+                            "这条线路是网盘文件，要先在设置里填好对应网盘的凭证",
+                            color = Color(0xFFE0C070),
+                            fontSize = 12.sp
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            "去设置 ›",
+                            color = Gold,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable { state.navigate(Screen.Drive) }
+                        )
+                    }
+                }
+                if (needParse) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    ) {
+                        Text(
+                            "这条线路是网页分享，点集数会自动解析出播放地址；解析不通就换一条线路",
+                            color = Color(0xFFB9B9C4),
+                            fontSize = 12.sp
+                        )
+                    }
                 }
                 if (needQuark) {
                     Row(

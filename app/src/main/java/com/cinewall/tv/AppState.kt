@@ -161,6 +161,8 @@ class AppState(private val context: Context) {
         PosterStore.attach(context)
         // 智能去广：线路解析是纯函数，开关放在 PlayParser 上，启动时同步一次
         PlayParser.skipAds = Store.smartAdSkip(context)
+        // 卡片发现没图会喊这里：单点补一张，补到就 bump 海报库版本，卡片自己换图
+        PosterStore.request = { vod -> ensurePoster(vod) }
     }
 
     var screen by mutableStateOf<Screen>(Screen.Wall)
@@ -2116,6 +2118,44 @@ class AppState(private val context: Context) {
         val key = Aggregator.nameKey(vod.name)
         val hit = PosterStore.get(key)
         return if (hit.isNotBlank()) vod.copy(pic = hit) else vod
+    }
+
+    /** 正在单点补图的片名（归一后）：同一张卡反复重组时不要把它搜上好几遍。 */
+    private val posterPending = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /**
+     * 按需补一张封面（卡片那边喊过来的）。
+     *
+     * 墙上的缺图是整轮补的（[schedulePosterFill]），但「继续观看 / 收藏」里的片墙上不一定有，
+     * 光等整轮补图就是永远的首字占位（真机上的「士」就是这么来的）。这里单补一张：
+     * 先回它自己那个站问详情，再走豆瓣/站内搜；补到写进 [PosterStore] 并 bump 版本，卡片自己换图。
+     */
+    private fun ensurePoster(vod: Vod) {
+        val name = vod.name
+        if (name.isBlank() || vod.pic.isNotBlank()) return
+        val key = Aggregator.nameKey(name)
+        if (key.isBlank() || PosterStore.get(key).isNotBlank()) return
+        if (!posterPending.add(key)) return
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    // 搜图要挑「本来就带图」的站：覆盖率低的站连自己列表都没图，拿它搜等于原地打转
+                    val pool = wallSources
+                        .map { row ->
+                            val total = row.items.size.coerceAtLeast(1)
+                            row.site to (row.items.count { it.pic.isNotBlank() }.toDouble() / total)
+                        }
+                        .sortedByDescending { it.second }
+                        .map { it.first }
+                        .ifEmpty { sites }
+                    val owner = wallSources.firstOrNull { row ->
+                        row.items.any { Aggregator.nameKey(it.name) == key }
+                    }?.site ?: pool.firstOrNull() ?: return@withContext
+                    PosterFiller.fill(cms, listOf(owner to vod), pool)
+                }
+            }
+            posterPending.remove(key)
+        }
     }
 
     /** 从历史里直接续播（URL 可能过期，过期就提示回详情重选线路）。 */

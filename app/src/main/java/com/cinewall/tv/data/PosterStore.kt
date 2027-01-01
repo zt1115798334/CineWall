@@ -23,6 +23,36 @@ object PosterStore {
         if (sp == null) sp = context.applicationContext.getSharedPreferences(PREF, Context.MODE_PRIVATE)
     }
 
+    /**
+     * 海报库版本号：卡片在 compose 里读它，库一更新（补到新图 / 判成坏图）就自动重算
+     * 「这张卡该显示哪张图」。不加这个的话，后台补好的封面要等整面墙重新发布才肯出现，
+     * 真机上表现为「继续观看」里同一部片一张有图、墙上那张还是首字占位。
+     */
+    val version: Int get() = versionState.intValue
+
+    private val versionState = androidx.compose.runtime.mutableIntStateOf(0)
+
+    private fun bump() {
+        versionState.intValue += 1
+    }
+
+    /**
+     * 这张卡到底该显示哪张图：自己的 pic 能用就用，不能用（空 / 已判坏）就按片名回库取。
+     * 视频墙、分类页、搜索、继续观看、收藏共用一套判定，免得各处各写一份还写不一致。
+     */
+    fun resolve(name: String, pic: String): String {
+        val key = Aggregator.nameKey(name)
+        val own = if (pic.isNotBlank() && (key.isEmpty() || !isBad(key))) pic else ""
+        if (own.isNotBlank()) return own
+        return get(key)
+    }
+
+    /**
+     * 「这部片没图，去补一张」的入口，由 AppState 在 init 里挂上 [PosterFiller] 那一套。
+     * 卡片自己不知道站点和网络，只能喊一声；真正的搜图在后台跑，补到就 bump 版本让卡片换图。
+     */
+    var request: ((Vod) -> Unit)? = null
+
     fun get(nameKey: String): String {
         if (nameKey.isEmpty()) return ""
         return runCatching { sp?.getString(nameKey, null).orEmpty() }.getOrDefault("")
@@ -62,6 +92,7 @@ object PosterStore {
         if (nameKey.isEmpty() || pic.isBlank()) return
         // 换到新图就把「上次这张图打不开」的坏图标记一起清掉
         runCatching { sp?.edit()?.putString(nameKey, pic)?.remove(badKey(nameKey))?.apply() }
+        bump()
     }
 
     /**
@@ -74,6 +105,7 @@ object PosterStore {
     fun markBad(nameKey: String) {
         if (nameKey.isEmpty()) return
         runCatching { sp?.edit()?.remove(nameKey)?.putString(badKey(nameKey), "1")?.apply() }
+        bump()
     }
 
     fun isBad(nameKey: String): Boolean =
@@ -85,5 +117,8 @@ object PosterStore {
     /** 已收录多少条，设置页「海报库」用得上。 */
     fun size(): Int = runCatching { sp?.all?.size ?: 0 }.getOrDefault(0)
 
-    fun clear() = runCatching { sp?.edit()?.clear()?.apply() }
+    fun clear() {
+        runCatching { sp?.edit()?.clear()?.apply() }
+        bump()
+    }
 }
