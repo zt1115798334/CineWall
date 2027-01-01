@@ -4,6 +4,9 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -56,6 +59,9 @@ data class LoadedConfig(
  * 只保留 type 0/1（HTTP CMS）；type 3 会统计数量并探测它的 spider 包是「明文 jar」还是「加固包」。
  */
 class ConfigLoader(private val cms: CmsClient = CmsClient()) {
+
+    /** 多仓并发展开时保护 out / proxies / spiderSources / parseSet 这几个共享表。 */
+    private val mergeLock = Any()
 
     private data class Ingest(val sites: Int, val html: String?, val note: String, val spiders: Int = 0)
 
@@ -167,7 +173,7 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
         // 换 UA 才拿得到真正的导航页 HTML。
         // 顶层用浏览器头：饭太硬这类站点对 okhttp UA 直接回一张位图，
         // 而且它们还会看 Accept / Accept-Language / Sec-Fetch-*，只换 UA 有时仍被挡。
-        val bytes = runCatching { fetch(url, depth == 0) }
+        val bytes = runCatching { withTimeout(FETCH_TIMEOUT_MS) { fetch(url, depth == 0) } }
             .getOrElse { return Ingest(0, null, "请求失败：${describe(it)}") }
         if (bytes.isEmpty()) return Ingest(0, null, "响应为空")
 
@@ -183,32 +189,51 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             ?.takeIf { it.isJsonObject }?.asJsonObject
             ?: return Ingest(0, null, "不是合法 JSON（可能是加密配置）")
 
-        parseSpiderSources(obj, url).forEach { spiderSources[it.key] = it }
-        parseParses(obj, url).forEach { parseSet["${it.name}|${it.url}"] = it }
-        var added = 0
-        parseSites(obj, url).forEach { out[it.key] = it; added++ }
-
-        val template = obj.str("imgProxy")
-        if (template.startsWith("http")) {
-            proxies.add(
-                ImgProxy(
-                    template = template,
-                    width = obj.intOr("imgProxyWidth", 480),
-                    backdropWidth = obj.intOr("imgProxyBackdropWidth", 780)
-                )
+        // 多仓是并发展开的，几个 Map 会被多线程一起写；这里统一上锁合并，
+        // 免得两个子仓同时 insert 把 LinkedHashMap 写坏（表现为少站、甚至死循环）。
+        val siteList = parseSites(obj, url)
+        val spiderList = parseSpiderSources(obj, url)
+        val parseList = parseParses(obj, url)
+        val proxy = obj.str("imgProxy").takeIf { it.startsWith("http") }?.let {
+            ImgProxy(
+                template = it,
+                width = obj.intOr("imgProxyWidth", 480),
+                backdropWidth = obj.intOr("imgProxyBackdropWidth", 780)
             )
         }
+        synchronized(mergeLock) {
+            spiderList.forEach { spiderSources[it.key] = it }
+            parseList.forEach { parseSet["${it.name}|${it.url}"] = it }
+            siteList.forEach { out[it.key] = it }
+            if (proxy != null) proxies.add(proxy)
+        }
+        var added = siteList.size
 
-        obj.arr("urls").forEach { element ->
+        val children = obj.arr("urls").mapNotNull { element ->
             val child = when {
                 element.isJsonPrimitive -> element.asString
                 element.isJsonObject -> element.asJsonObject.str("url")
                 else -> ""
             }
-            if (child.isNotEmpty()) {
-                val absolute = if (child.startsWith("http")) child else resolve(url, child)
-                if (absolute != url) added += ingest(absolute, out, proxies, spiderSources, parseSet, depth + 1).sites
+            if (child.isBlank()) null else if (child.startsWith("http")) child else resolve(url, child)
+        }.filter { it.isNotBlank() && it != url }.distinct()
+
+        if (children.isNotEmpty()) {
+            // 以前是串行递归：3 个多仓 × 每个 30 秒超时 × 2 次重试，真机上「拉取资源接口…」能卡三分多钟。
+            // 现在并发（限 4 路）+ 单次 12 秒超时，最坏也就十几秒。
+            val results = coroutineScope {
+                val gate = Semaphore(4)
+                children.map { child ->
+                    async {
+                        gate.withPermit {
+                            runCatching {
+                                ingest(child, out, proxies, spiderSources, parseSet, depth + 1)
+                            }.getOrNull()
+                        }
+                    }
+                }.awaitAll()
             }
+            added += results.filterNotNull().sumOf { it.sites }
         }
 
         val sites = obj.arr("sites")
@@ -443,6 +468,9 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
         const val MIME_ZIP = "zip"
         const val MAX_LINKS = 32
         const val MAX_JAR_BYTES = 16 * 1024 * 1024
+
+        /** 单次配置抓取上限：慢站不该把整页拖成「卡死」。 */
+        const val FETCH_TIMEOUT_MS = 12_000L
         const val BROWSER_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         val BROWSER_HEADERS = mapOf(

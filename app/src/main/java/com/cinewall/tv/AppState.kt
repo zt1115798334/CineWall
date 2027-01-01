@@ -1437,7 +1437,7 @@ class AppState(private val context: Context) {
         scope.launch {
             loading = true
             wallEnhanced = false
-            status = "拉取资源接口…"
+            status = "拉取资源接口…（多仓并发展开，最多约 20 秒）"
 
             // 冷启动第一屏：先把上次的墙摆出来，再谈刷新。
             // 用户对「慢」的体感几乎全在「打开后十几秒空屏」，这一步能把空屏时间压到 0。
