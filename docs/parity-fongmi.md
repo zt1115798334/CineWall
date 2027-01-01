@@ -389,3 +389,10 @@ val direct = raw.replaceFirst("/p/", "/d/")
 - 新增 `ui/AlistSection.kt`：`AlistSection(state, vodId, vodName)` 一个组件，`SourcesScreen` 源列表正下方 + `DetailScreen` 选集区下方共用，逻辑只有一份。
 - `SourcesScreen` 插在「正在其他站点继续找…」之后，不论源探测到几个、是否还在探测，入口都在视野里。
 - 换片 `LaunchedEffect(vodId)` 清上一次搜索结果。
+
+## 0.33.4 — 可用性验证发现的两处硬伤
+
+真机按「首页→分类→搜索→历史→网盘→设置→选源→播放」逐页走查后修掉：
+
+- **跨站搜索无出口**：搜索页调用 `searchLoader.search(targets, query)` 没传超时（默认 0 = 不限），97 个站里只要有一个 60 秒级 spider 站，整页会一直停在「正在并发查询各站点…」。现在单站 15s + 整体 15s，到点拿已有结果，并把「命中 N 条」如实显示。
+- **我的网盘 0 命中文案误导**：老版本 AList 回 `search not available` 时，退化的逐层扫描跑完 0 命中却仍显示那句接口错误，看着像 App 坏了。现在扫过就报扫描结果：「网盘里翻过 N 个目录，没找到「片名」」。

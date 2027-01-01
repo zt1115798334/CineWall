@@ -607,8 +607,12 @@ class AppState(private val context: Context) {
             // 退化成逐层扫目录，慢一点，但用户点了入口就该有结果。
             if (list.entries.none { !it.dir && it.isVideo }) {
                 val crawl = runCatching { client.alistCrawl(base, token, word) }.getOrNull()
-                if (crawl != null && crawl.entries.isNotEmpty()) list = crawl
-                else if (list.note.isBlank() && crawl != null) list = list.copy(note = crawl.note)
+                // 扫过就要说扫的结果：0 命中时把「search not available」这类接口错误话
+                // 换成「翻了 N 个目录没找到」，用户才知道是片库真没有，不是 App 坏了。
+                if (crawl != null) {
+                    list = if (crawl.entries.isNotEmpty()) crawl
+                    else DriveList(emptyList(), crawl.note.ifBlank { "网盘里没搜到「$word」" })
+                }
             }
             alistHits = list.entries.filter { !it.dir && it.isVideo }
             alistNote = if (alistHits.isEmpty()) {
@@ -1853,7 +1857,13 @@ class AppState(private val context: Context) {
         scope.launch {
             searchLoading = true
             searchInfo = "正在并发搜索 ${targets.size} 个站点…"
-            val results = runCatching { searchLoader.search(targets, query) }
+            // 单站 15 秒、整体也 15 秒：97 个站里只要有一个 60 秒级 spider 站，
+            // 以前整页就一直是「正在并发查询各站点…」，用户以为卡死。到点先拿已有结果。
+            val results = runCatching {
+                withTimeoutOrNull(15_000) {
+                    searchLoader.search(targets, query, timeoutMs = 15_000)
+                } ?: emptyList()
+            }
                 .onFailure { searchInfo = "搜索失败：${it.message}" }
                 .getOrDefault(emptyList())
             searchResults = results.map { it.copy(vod = it.vod.withProxy(imgProxy)) }
