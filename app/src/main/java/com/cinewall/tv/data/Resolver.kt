@@ -60,6 +60,33 @@ object Resolver {
         ParseApi("内置·AIDOUER", 0, "https://jx.aidouer.net/?url=")
     )
 
+    /**
+     * 解析接口的「健康记录」：30 分钟内失败过的站直接跳过，成功一次立刻恢复。
+     *
+     * 真机实测：饭太硬配置里那 4 条公共解析（王/二/小/帅）整批失效，每条都要等 9 秒超时，
+     * 起播时白等一轮才轮到内置兜底。跳过已知挂掉的，起播就直接进下一步；
+     * 设置页「测」按钮走的是 [testParse]，它是强制测、不看记录，测通了就把记录清掉。
+     */
+    object ParseHealth {
+        private const val TTL_MS = 30 * 60 * 1000L
+
+        fun isBad(context: Context?, name: String): Boolean {
+            if (context == null) return false
+            val ts = Store.parseBadMap(context)[name] ?: return false
+            return System.currentTimeMillis() - ts < TTL_MS
+        }
+
+        fun markBad(context: Context?, name: String) {
+            if (context == null) return
+            Store.markParseBad(context, name)
+        }
+
+        fun markOk(context: Context?, name: String) {
+            if (context == null) return
+            Store.markParseOk(context, name)
+        }
+    }
+
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -110,7 +137,7 @@ object Resolver {
         // ② 解析接口：**并发 race**，谁先吐出地址就用谁。
         //    以前是串行一个个试，单条 9 秒、8 条全死就要干等 70 秒（实测「正在解析播放地址…」
         //    能转半分钟）。并发之后最坏情况只等最慢的那一条。
-        raceParses(raw, parses, header, trail)?.let { (parse, hit) ->
+        raceParses(raw, parses, header, trail, context)?.let { (parse, hit) ->
             return@withContext Result(
                 hit, "解析·${parse.name}", extraHeader(parse) + header, trail + "解析·${parse.name} 成功"
             )
@@ -119,7 +146,7 @@ object Resolver {
         // ②' 配置的解析全军覆没 → 拿内置那批再并发试一次（设置里可关）
         if (builtinFallback) {
             trail += "改用内置兜底解析"
-            raceParses(raw, BUILTIN_PARSES, header, trail)?.let { (parse, hit) ->
+            raceParses(raw, BUILTIN_PARSES, header, trail, context)?.let { (parse, hit) ->
                 return@withContext Result(
                     hit, parse.name, extraHeader(parse) + header, trail + "${parse.name} 成功"
                 )
@@ -170,9 +197,16 @@ object Resolver {
         raw: String,
         parses: List<ParseApi>,
         header: Map<String, String>,
-        trail: MutableList<String>
+        trail: MutableList<String>,
+        context: Context? = null
     ): Pair<ParseApi, String>? = coroutineScope {
-        val list = parses.take(MAX_PARSES)
+        val limit = parses.take(MAX_PARSES)
+        // 已知挂掉的先剔除：它们每条都要等满 9 秒，留着只会把起播拖慢一整轮。
+        // 全都被标挂了就整批跳过（30 分钟后记录过期会自动再试，不会永久封死）。
+        val list = limit.filterNot { ParseHealth.isBad(context, it.name) }
+        if (list.size < limit.size) {
+            trail += "跳过 ${limit.size - list.size} 条已知无结果的解析站"
+        }
         if (list.isEmpty()) return@coroutineScope null
         val channel = Channel<Pair<ParseApi, String?>>(Channel.UNLIMITED)
         val jobs = list.map { parse ->
@@ -185,9 +219,11 @@ object Resolver {
         for (i in list.indices) {
             val (parse, hit) = channel.receive()
             if (!hit.isNullOrBlank()) {
+                ParseHealth.markOk(context, parse.name)
                 winner = parse to hit
                 break
             }
+            ParseHealth.markBad(context, parse.name)
             trail += "解析·${parse.name} 无结果"
         }
         jobs.forEach { it.cancel() }

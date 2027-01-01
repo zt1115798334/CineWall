@@ -78,6 +78,14 @@ fun LiveScreen(state: AppState) {
     var sheetChannel by remember { mutableStateOf<LiveChannel?>(null) }
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var fetchingBuiltin by remember { mutableStateOf(false) }
+    // 「上次播不动」的频道地址：从播放器回来后要能立刻看到，所以每 2 秒从设置里读一次
+    var badSet by remember { mutableStateOf(Store.liveBad(context)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(2_000)
+            badSet = Store.liveBad(context)
+        }
+    }
 
     /**
      * 一键内置直播源：按顺序试几条公开列表，谁先解析出频道就存谁。
@@ -167,16 +175,21 @@ fun LiveScreen(state: AppState) {
             channels.map { it.group }.distinct().forEach { add(it) }
         }
     }
-    val visible = when (group) {
+    val visible = (when (group) {
         "收藏" -> channels.filter { it.url in favs }
         "全部" -> channels
         else -> channels.filter { it.group == group }
-    }
+    })
+        // 上次播不动的沉到最后：526 个频道里混着一堆死链，用户点十次才碰上一个能看的，
+        // 这才是「直播页不好用」的真实原因。稳定排序（sortedBy 是稳定的），组内顺序不变。
+        .sortedBy { if (it.url in badSet) 1 else 0 }
 
     fun play(channel: LiveChannel) {
         val intent = Intent(context, PlayerActivity::class.java).apply {
             putExtra(PlayerActivity.EXTRA_URL, channel.url)
             putExtra(PlayerActivity.EXTRA_TITLE, channel.name)
+            // 告诉播放器「这是直播频道」：播失败要把这条地址记成「不通」，下次排到最后
+            putExtra(PlayerActivity.EXTRA_LIVE, true)
         }
         runCatching { context.startActivity(intent) }
             .onFailure { note = "播放器打不开：${it.message}" }
@@ -204,6 +217,15 @@ fun LiveScreen(state: AppState) {
                     modifier = Modifier.width(20.dp).height(20.dp), color = Gold, strokeWidth = 2.dp
                 )
                 Spacer(Modifier.width(10.dp))
+            }
+            if (badSet.isNotEmpty()) {
+                Text("查出 ${badSet.size} 个上次不通", color = Color(0xFFE09A72), fontSize = 12.sp)
+                TextButton(onClick = {
+                    Store.clearLiveBad(context)
+                    badSet = emptySet()
+                    note = "已清空「上次不通」记录，526 个频道重新从第一条开始试"
+                }) { Text("清空记录", color = TextDim, fontSize = 13.sp) }
+                Spacer(Modifier.width(6.dp))
             }
             TextButton(onClick = { load() }) { Text("重新加载", color = Gold, fontSize = 14.sp) }
             TextButton(onClick = { state.navigate(Screen.Config) }) {
@@ -266,6 +288,7 @@ fun LiveScreen(state: AppState) {
                         now = now?.let { "${it.title}　${it.timeText}" }.orEmpty(),
                         starred = channel.url in favs,
                         hasGuide = !guide.isEmpty,
+                        dim = channel.url in badSet,
                         onStar = {
                             val next = if (channel.url in favs) favs - channel.url else favs + channel.url
                             favs = next
@@ -297,6 +320,8 @@ private fun ChannelRow(
     now: String,
     starred: Boolean,
     hasGuide: Boolean,
+    /** 上次用这条地址播过、没播起来：灰一档并在名字后面标一句，别让用户反复点。 */
+    dim: Boolean,
     onStar: () -> Unit,
     onGuide: () -> Unit,
     onPlay: () -> Unit
@@ -318,8 +343,8 @@ private fun ChannelRow(
         )
         Column(Modifier.weight(1f)) {
             Text(
-                text = channel.name,
-                color = TextMain,
+                text = if (dim) "${channel.name}　· 上次不通" else channel.name,
+                color = if (dim) Color(0xFF9A8E7A) else TextMain,
                 fontSize = 14.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

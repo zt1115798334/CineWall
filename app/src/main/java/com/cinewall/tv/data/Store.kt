@@ -58,6 +58,12 @@ object Store {
     // 字幕翻译（外挂字幕一键中译）
     private const val KEY_SUB_TRANS_LANG = "subtitle_translate_lang"
 
+    /** 解析接口健康记录：`name|时间戳;name|时间戳`，只记最近一次「无结果」，成功一次就删掉。 */
+    private const val KEY_PARSE_BAD = "parse_bad"
+
+    /** 直播频道健康记录：上次播不动的 m3u8 地址，播放成功一次就删掉。 */
+    private const val KEY_LIVE_BAD = "live_bad"
+
     private fun sp(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     fun configUrl(context: Context): String = sp(context).getString(KEY_CONFIG, "").orEmpty()
@@ -530,6 +536,65 @@ object Store {
 
     fun saveSubtitleTranslateLang(context: Context, value: String) {
         sp(context).edit().putString(KEY_SUB_TRANS_LANG, value.trim()).apply()
+    }
+
+    // ---------------------------------------------------------------- 解析接口 / 直播频道健康记录
+
+    /**
+     * 哪些解析接口是「刚测过、无结果」的。
+     *
+     * 为什么要记：饭太硬自带那 4 条公共解析会整批挂掉（实测王/二/小/帅全无结果），
+     * 不记的话每次起播都要把这 4 条再并发跑一遍、干等 9 秒才轮到内置兜底。
+     * 记下来之后，已知挂掉的直接跳过，起播立刻走到下一步。
+     */
+    fun parseBadMap(context: Context): Map<String, Long> {
+        val raw = sp(context).getString(KEY_PARSE_BAD, "").orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        val out = mutableMapOf<String, Long>()
+        raw.split(';').forEach { piece ->
+            val cut = piece.lastIndexOf('|')
+            if (cut <= 0) return@forEach
+            val name = piece.substring(0, cut).trim()
+            val ts = piece.substring(cut + 1).trim().toLongOrNull() ?: return@forEach
+            if (name.isNotEmpty()) out[name] = ts
+        }
+        return out
+    }
+
+    fun markParseBad(context: Context, name: String) {
+        val map = parseBadMap(context).toMutableMap()
+        map[name] = System.currentTimeMillis()
+        val text = map.entries.joinToString(";") { "${it.key}|${it.value}" }
+        sp(context).edit().putString(KEY_PARSE_BAD, text).apply()
+    }
+
+    fun markParseOk(context: Context, name: String) {
+        val map = parseBadMap(context)
+        if (!map.containsKey(name)) return
+        val text = (map - name).entries.joinToString(";") { "${it.key}|${it.value}" }
+        sp(context).edit().putString(KEY_PARSE_BAD, text).apply()
+    }
+
+    /** 上次播不动的直播频道（按地址记）：下次进直播页把它们排到最后并标「上次不通」。 */
+    fun liveBad(context: Context): Set<String> {
+        val raw = sp(context).getString(KEY_LIVE_BAD, "").orEmpty()
+        if (raw.isBlank()) return emptySet()
+        return raw.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+
+    fun markLiveBad(context: Context, url: String) {
+        val next = (liveBad(context).toList() + url).takeLast(300)
+        sp(context).edit().putString(KEY_LIVE_BAD, next.joinToString("\n")).apply()
+    }
+
+    fun markLiveGood(context: Context, url: String) {
+        val cur = liveBad(context)
+        if (url !in cur) return
+        sp(context).edit().putString(KEY_LIVE_BAD, (cur - url).joinToString("\n")).apply()
+    }
+
+    fun clearLiveBad(context: Context) {
+        sp(context).edit().putString(KEY_LIVE_BAD, "").apply()
     }
 }
 

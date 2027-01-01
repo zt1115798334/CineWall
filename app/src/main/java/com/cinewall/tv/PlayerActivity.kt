@@ -195,6 +195,10 @@ class PlayerActivity : ComponentActivity() {
      * 这里 25 秒后无条件把界面从「解析中」拽回错误卡，给出换线路/换源/返回三个出口。
      */
     private var watchJob: Job? = null
+    /** 这次播的是直播频道（不是影片）：失败要把地址记进「上次不通」，成功要清掉。 */
+    private var isLiveChannel = false
+    private var liveChannelUrl = ""
+
     /** 上一次自动救火的原因，写在 HUD 上让用户看得见「它替我做了什么」。 */
     private val rescueNote = mutableStateOf("")
     private var bufferingSince = 0L
@@ -264,6 +268,8 @@ class PlayerActivity : ComponentActivity() {
         }
         val url = intent.getStringExtra(EXTRA_URL).orEmpty()
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+        isLiveChannel = intent.getBooleanExtra(EXTRA_LIVE, false)
+        if (isLiveChannel) liveChannelUrl = url
         entry = Library.entryFromJson(intent.getStringExtra(EXTRA_PROGRESS))
         parses = decodeParses(intent.getStringExtra(EXTRA_PARSES))
         extraHeader = parseHeader(intent.getStringExtra(EXTRA_HEADER).orEmpty())
@@ -327,6 +333,11 @@ class PlayerActivity : ComponentActivity() {
                 val message = if (hint != null) hint
                 else "${error.errorCodeName}：${raw.take(120)}"
                 Log.i(TAG, "player error ${error.errorCodeName} ${raw.take(200)}")
+                // 直播频道播不动就把这条地址记下来：直播页 526 个频道里死链很多，
+                // 不记的话用户每次都得从第一条开始一条条点（这正是上一版最被吐槽的点）。
+                if (isLiveChannel && liveChannelUrl.isNotBlank()) {
+                    Store.markLiveBad(this@PlayerActivity, liveChannelUrl)
+                }
                 errorText.value = message
                 recover(message)
             }
@@ -337,6 +348,9 @@ class PlayerActivity : ComponentActivity() {
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state == Player.STATE_READY) {
+                    if (isLiveChannel && liveChannelUrl.isNotBlank()) {
+                        Store.markLiveGood(this@PlayerActivity, liveChannelUrl)
+                    }
                     errorText.value = null
                     durMs.longValue = exo.duration.coerceAtLeast(0L)
                     // 播出画面才算成功：到这里才清零，免得「失败→重试→再失败」被当成成功
@@ -2062,6 +2076,9 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_PARSES = "parses"
         const val EXTRA_HEADER = "header"
         const val EXTRA_PREVIEW = "preview_sec"
+
+        /** 这次是直播频道：播放器据此维护「上次不通」的记录。 */
+        const val EXTRA_LIVE = "live_channel"
         private const val TAG = "CineWallPlayer"
         private const val UA =
             "Mozilla/5.0 (Linux; Android 13; SM-A536B) AppleWebKit/537.36 (KHTML, like Gecko) " +

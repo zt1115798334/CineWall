@@ -304,10 +304,16 @@ class AppState(private val context: Context) {
             parseTesting = true
             parseTestNote = "正在测「${parse.name}」…"
             val result = runCatching { Resolver.testParse(parse) }.getOrNull()
+            // 自测结论直接写进健康记录：测挂了下次起播就跳过它，测通了立刻恢复使用。
+            // 否则用户明明在这里看到「无结果」，起播还是要白等它 9 秒。
+            runCatching {
+                if (result?.ok == true) Store.markParseOk(context, parse.name)
+                else Store.markParseBad(context, parse.name)
+            }
             parseTestNote = when {
                 result == null -> "「${parse.name}」测试异常"
-                result.ok -> "「${parse.name}」通 · 拿到 ${result.url.take(28)}…"
-                else -> "「${parse.name}」无结果（这条解析站这会儿不可用）"
+                result.ok -> "「${parse.name}」通 · 拿到 ${result.url.take(28)}…（起播会优先用它）"
+                else -> "「${parse.name}」无结果（这条解析站这会儿不可用，起播已跳过它）"
             }
             parseTesting = false
         }
