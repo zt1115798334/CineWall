@@ -304,14 +304,21 @@ class CmsClient {
             }
 
             val trusted = altLookup(hostname)
-            if (trusted.isNotEmpty()) {
-                val usable = preferV4(trusted)
-                cache[hostname] = usable to now
-                return usable
-            }
-
             val system = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrNull().orEmpty()
-            val result = preferV4(system)
+
+            // 两路答案合并成一串候选交给 OkHttp：它本来就是按顺序逐个试连，
+            // 只要其中有一个真地址就能连上。以前「可信解析有答案就直接 return」，
+            // 一旦可信解析本身也被投毒（国内递归对这批采集域名的答案常是 Dropbox/Facebook 段），
+            // 就把摇号结果彻底锁死了。
+            val merged = LinkedHashSet<InetAddress>()
+            trusted.filterNot { poisoned(it) }.forEach { merged.add(it) }
+            system.filterNot { poisoned(it) }.forEach { merged.add(it) }
+            // 全被判成污染也别返回空：至少把原始候选交出去，让连接层自己去试。
+            if (merged.isEmpty()) {
+                trusted.forEach { merged.add(it) }
+                system.forEach { merged.add(it) }
+            }
+            val result = preferV4(merged.toList())
             if (result.isNotEmpty()) cache[hostname] = result to now
             return result
         }
@@ -320,6 +327,37 @@ class CmsClient {
         private fun preferV4(list: List<InetAddress>): List<InetAddress> {
             val v4 = list.filter { it.address.size == 4 }
             return if (v4.isNotEmpty()) v4 else list
+        }
+
+        /**
+         * 常见的「投毒答案」网段：Dropbox/Facebook/微软云等境外大厂的段，
+         * 出现在这类采集域名下必然是劫持（实测 ukuapi→162.125.32.15、dytt→199.16.158.104）。
+         * 这里只用来给候选排序：被判污染的排到最后，不是直接丢掉。
+         */
+        private fun poisoned(ip: InetAddress): Boolean {
+            val b = ip.address
+            if (b.size == 16) {
+                // Facebook v6 段 2a03:2880::/32 是这类污染最爱的落脚点
+                return (b[0].toInt() and 0xFF) == 0x2a && (b[1].toInt() and 0xFF) == 0x03
+            }
+            if (b.size != 4) return false
+            val a = b[0].toInt() and 0xFF
+            val c = b[1].toInt() and 0xFF
+            val d = b[2].toInt() and 0xFF
+            return (a == 108 && c == 160) ||
+                (a == 69 && c == 63) ||
+                (a == 8 && c == 7 && d == 198) ||
+                (a == 243 && c == 185 && d == 187) ||
+                (a == 31 && c == 13 && d == 68) ||
+                (a == 46 && c == 82 && d == 183) ||
+                (a == 59 && c == 24 && d == 169) ||
+                (a == 203 && c == 98 && d == 4) ||
+                (a == 199 && c == 16) ||
+                (a == 199 && c == 96) ||
+                (a == 162 && c == 125) ||
+                (a == 128 && c == 121) ||
+                (a == 128 && c == 242) ||
+                (a == 23 && c == 101)
         }
 
         private fun altLookup(hostname: String): List<InetAddress> {

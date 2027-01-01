@@ -79,6 +79,9 @@ private fun parseConfigFile(text: String): Pair<String, String>? {
 /** 设置页「🏠 默认源」退回的地址：饭太硬的 TVBox 单仓接口。 */
 private const val DEFAULT_CONFIG = "http://www.xn--sss604efuw.cc/tv"
 
+/** 饭太硬单仓地址（punycode 写法，避免中文域名在部分 ROM 上被转码出错）。 */
+private const val FANTAI_HARD = "http://www.xn--sss604efuw.cc/tv"
+
 @Composable
 fun ConfigScreen(state: AppState) {
     BackHandler { state.navigate(Screen.Wall) }
@@ -215,6 +218,15 @@ fun ConfigScreen(state: AppState) {
             }
             TextButton(onClick = { picker.launch(arrayOf("*/*")) }) {
                 Text("从文件导入", color = TextDim, fontSize = 13.sp)
+            }
+            TextButton(onClick = {
+                // 饭太硬：一条地址挂 99 个 spider 源，是最接近影视仓那种「配好就有一墙片」的用法。
+                // 直连 CMS 在国内家庭宽带常被 DNS 污染（见 CmsClient.CachedDns 的注释），
+                // 这条路反而更稳：解析都在站点自己的服务器上做。
+                configUrl = FANTAI_HARD
+                state.saveConfig(FANTAI_HARD, serverUrl)
+            }) {
+                Text("饭太硬（一条地址 99 个源）", color = Gold, fontSize = 13.sp)
             }
             TextButton(onClick = {
                 configUrl = BuiltinSources.KEY_FOUR
