@@ -42,7 +42,9 @@
 
         <activity
             android:name=".PlayerActivity"
-            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
             android:exported="false"
             android:launchMode="singleTask"
             android:screenOrientation="landscape"

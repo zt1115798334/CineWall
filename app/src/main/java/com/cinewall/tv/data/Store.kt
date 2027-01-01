@@ -38,6 +38,10 @@ object Store {
     private const val KEY_UA = "player_user_agent"
     private const val KEY_BG_PLAY = "background_play"
     private const val KEY_BUFFER = "buffer_scale"
+    private const val KEY_PLAY_SPEED = "play_speed"
+    private const val KEY_PLAY_SCALE = "play_scale"
+    private const val KEY_GESTURE_TIP = "gesture_tip_shown"
+    private const val KEY_THEME = "theme_mode"
     private const val KEY_AD_SKIP = "smart_ad_skip"
     private const val KEY_DOH = "doh_enabled"
     private const val KEY_BUILTIN_PARSE = "builtin_parse"
@@ -237,6 +241,44 @@ object Store {
 
     fun saveSkipOutroSec(context: Context, value: Int) {
         sp(context).edit().putInt(KEY_SKIP_OUTRO, value.coerceIn(0, 300)).apply()
+    }
+
+    // ------------------------------------------------------------ 播放偏好（跨集/跨片都记住）
+
+    /**
+     * 上次选的倍速。切集、退出去再进来、换一部片都沿用——
+     * 用户把 1.25× 调出来一般是"我就看这个速度"，每次回到 1× 等于每次都要重设一遍。
+     */
+    fun playSpeed(context: Context): Float =
+        sp(context).getFloat(KEY_PLAY_SPEED, 1f).let { if (it in 0.25f..4f) it else 1f }
+
+    fun savePlaySpeed(context: Context, value: Float) {
+        sp(context).edit().putFloat(KEY_PLAY_SPEED, value.coerceIn(0.25f, 4f)).apply()
+    }
+
+    /** 画面比例：0 适应 / 1 填充 / 2 拉伸。 */
+    fun playScale(context: Context): Int = sp(context).getInt(KEY_PLAY_SCALE, 0).coerceIn(0, 2)
+
+    fun savePlayScale(context: Context, value: Int) {
+        sp(context).edit().putInt(KEY_PLAY_SCALE, value.coerceIn(0, 2)).apply()
+    }
+
+    /** 播放手势的首次引导只弹一次。 */
+    fun gestureTipShown(context: Context): Boolean = sp(context).getBoolean(KEY_GESTURE_TIP, false)
+
+    fun resetGestureTip(context: Context) {
+        sp(context).edit().putBoolean(KEY_GESTURE_TIP, false).apply()
+    }
+
+    fun markGestureTipShown(context: Context) {
+        sp(context).edit().putBoolean(KEY_GESTURE_TIP, true).apply()
+    }
+
+    /** 主题：0 跟随系统 / 1 深色 / 2 浅色。 */
+    fun themeMode(context: Context): Int = sp(context).getInt(KEY_THEME, 0).coerceIn(0, 2)
+
+    fun saveThemeMode(context: Context, value: Int) {
+        sp(context).edit().putInt(KEY_THEME, value.coerceIn(0, 2)).apply()
     }
 
     // ------------------------------------------------------------ 记住上次用的线路

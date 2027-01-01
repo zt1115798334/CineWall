@@ -60,11 +60,11 @@ object Aggregator {
         val ka = nameKey(a)
         val kb = nameKey(b)
         if (ka.isEmpty() || kb.isEmpty()) return false
-        if (ka == kb) return true
-        val (short, long) = if (ka.length <= kb.length) ka to kb else kb to ka
-        if (!long.startsWith(short)) return false
-        val tail = long.substring(short.length)
-        return tail.none { it.isDigit() || it in "零一二三四五六七八九十" }
+        // 只认「干净片名完全相等」。
+        // 以前还允许「一方是另一方的前缀」放宽召回，真机代价很直接：
+        // 《米诺陶》会被《米诺陶洛斯》吃掉，选源页那一行的备注就变成另一部片台词了。
+        // NOISE 已经把括号注释、季集、画质、语言这些尾巴剥干净，剩下的前缀差基本都不是同一部片。
+        return ka == kb
     }
 
     /**
@@ -104,12 +104,27 @@ object Aggregator {
      * 为什么不在原来的分行里就地合并：行标题是站点名，把 B 站的卡并到 A 站那行下面会张冠李戴。
      * 所以聚合单独成行放到最上面，下面照样保留各源自己的货架，两种看法并存。
      */
+    /**
+     * 影视墙聚合用的分桶键：干净片名 + 年份。
+     *
+     * 墙上的条目只有片名和年份可靠（简介/备注常常缺）。只按片名分桶的话，
+     * 2004 的动画《死神》会和 2026 的泰剧《死神》合成一张卡，
+     * 卡上的备注/评分就从另一部片上借过来了 —— 用户看到的「串片」就是这个。
+     * 有一边没年份的就单独一桶，宁可多出一张卡，也不要把两部片缝在一起。
+     */
+    fun wallKey(vod: Vod): String {
+        val name = nameKey(vod.name)
+        if (name.isEmpty()) return ""
+        val year = vod.year.trim().takeIf { it.isNotEmpty() && it != "0" } ?: ""
+        return if (year.isEmpty()) name else "$name|$year"
+    }
+
     fun aggregateRow(rows: List<WallRow>, limit: Int = 60, filmOnly: Boolean = true): WallRow? {
         if (rows.size < 2) return null
         val groups = LinkedHashMap<String, MutableList<SourcedVod>>()
         rows.forEach { row ->
             row.items.forEach { vod ->
-                val key = nameKey(vod.name)
+                val key = wallKey(vod)
                 if (key.isEmpty()) return@forEach
                 // 音乐/MV/教程这类条目不该出现在影视墙上：聚合前先挑一遍，
                 // 否则它们会顶着首字占位混在电影中间（饭太硬大合集接口的真实面貌）。

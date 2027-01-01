@@ -12,7 +12,9 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -226,13 +228,20 @@ fun SourcesScreen(state: AppState) {
             Spacer(Modifier.height(8.dp))
 
             // -------------------------------------------------------- 源列表（一行一个）
+            Text(
+                "点「试看」或长按整行：先播 10 秒看画质，不用进详情再退出来",
+                color = TextDim.copy(alpha = 0.8f),
+                fontSize = 11.sp,
+                modifier = Modifier.padding(bottom = 6.dp)
+            )
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 sources.forEachIndexed { index, item ->
                     SourceRow(
                         item = item,
                         index = index,
                         digest = state.sourceDigests[item.site.key],
-                        modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier
+                        modifier = if (index == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                        onLongClick = { state.previewSource(item) }
                     ) { state.chooseSource(item) }
                 }
                 if (state.aggSearching) {
@@ -266,11 +275,13 @@ internal fun cleanRemarks(raw: String): String {
  * `序号 · 站点名 · SPIDER/HTTP · 本身备注 · ›`，靠站点名和徽标区分，够认了。
  */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun SourceRow(
     item: SourcedVod,
     index: Int,
     digest: SourceDigest? = null,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -293,7 +304,11 @@ private fun SourceRow(
                 shape = RoundedCornerShape(9.dp)
             )
             .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = "试看 10 秒"
+            )
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -367,6 +382,20 @@ private fun SourceRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 200.dp)
+            )
+        }
+        // 试看：触摸屏点这里（长按整行也行）；遥控器上按住确认键同样能触发
+        if (onLongClick != null) {
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "试看",
+                color = if (focused) Color(0xFF17130E) else Gold,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (focused) Gold else Gold.copy(alpha = 0.16f))
+                    .clickable { onLongClick.invoke() }
+                    .padding(horizontal = 10.dp, vertical = 3.dp)
             )
         }
         Spacer(Modifier.width(8.dp))

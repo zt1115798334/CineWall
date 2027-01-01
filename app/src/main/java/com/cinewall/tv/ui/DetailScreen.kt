@@ -332,6 +332,18 @@ fun DetailScreen(state: AppState) {
                 }
                 if (alts.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
+                    // 主出口：不用先挑再点播放，一步换到能播的源并起播
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        PlayButton(text = "⚡ 自动换源播放", modifier = Modifier.focusRequester(primaryFocus)) {
+                            state.autoPlayAlt()
+                        }
+                        Text(
+                            text = "选「${alts.first().site.name}」",
+                            color = TextDim,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
                     LazyRow(
                         contentPadding = PaddingValues(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)

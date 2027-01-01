@@ -800,6 +800,59 @@ class AppState(private val context: Context) {
     }
 
     /**
+     * 长按源行「试看 10 秒」：不写历史、不改断点，播完自动退回，方便一个源一个源地比画质。
+     *
+     * 影视仓里是长按菜单里的「试播」，手机上没有那么好的长按菜单，
+     * 直接落成一条明确动作更省事。拿不到地址时不硬开播放器，就地点进详情继续解析。
+     */
+    fun previewSource(item: SourcedVod, seconds: Int = 10) {
+        scope.launch {
+            val key = "${item.site.key}|${item.vod.id}"
+            val d = detailCache[key] ?: runCatching { cms.detail(item.site, item.vod.id) }.getOrNull()
+            if (d != null) detailCache[key] = d
+            val vod = (if (d != null) richerVod(item.vod, d) else item.vod).withProxy(imgProxy)
+            // 试看要的是「能直接起播的地址」，所以挑第一条带 http 地址的集，
+            // 不是闭眼取第一条线路的第一集：网盘/spider 源的第一条常常只有分享链接。
+            val pick = PlayParser.lines(vod, item.site.api)
+                .asSequence()
+                .flatMap { l -> l.episodes.asSequence().map { l to it } }
+                .firstOrNull { (_, e) -> e.url.startsWith("http") }
+            val line = pick?.first
+            val ep = pick?.second
+            if (line == null || ep == null || ep.url.isBlank()) {
+                status = "「${item.site.name}」暂时解析不出地址，已为你打开详情继续解析"
+                chooseSource(item)
+                return@launch
+            }
+            rememberLine(line.name)
+            // 空条目：PlayerActivity 只拿它当"没有断点"用，不会写历史
+            val entry = HistoryEntry(
+                site = StoredSite.of(item.site),
+                vodId = vod.id,
+                name = vod.name,
+                pic = vod.pic,
+                remarks = vod.remarks,
+                year = vod.year,
+                lineIndex = 0,
+                lineName = line.name,
+                episodeIndex = 0,
+                episodeName = ep.name,
+                episodeUrl = "",
+                positionMs = 0L,
+                durationMs = 0L,
+                updatedAt = 0L
+            )
+            launchPlayer(
+                ep.url,
+                "${vod.name} ${ep.name}".trim(),
+                entry,
+                sessionFor(vod, item.site, 0, 0, 0L),
+                previewSec = seconds
+            )
+        }
+    }
+
+    /**
      * 用详情接口的富字段补墙上那条「瘦条目」。
      * 采集源常把没有的字段填 `"0"`（评分 0、年份 0），这种占位值一律当空处理，
      * 否则详情区会出现「评分：0」这种一眼假的文案。
@@ -871,6 +924,30 @@ class AppState(private val context: Context) {
 
     /** 详情页返回时若是从来源页进来的，把来源页还回去（列表仍在，不必重搜）。 */
     fun sourcesAvailable(): Boolean = aggVod != null
+
+    /**
+     * 「一键换源直接播」：详情页当前这条源没有线路时，用户点了「自动换源播放」。
+     *
+     * 走法：拿第一个已知可播的源（[findPlayableAlts] 已经把它 detail 缓存过了）切过去，
+     * 直接起播第一条线路的第一集，不再让用户"再点一下播放"。
+     */
+    fun autoPlayAlt(item: SourcedVod? = detailAlts.firstOrNull()) {
+        if (item == null) return
+        val cached = detailCache["${item.site.key}|${item.vod.id}"]
+        val vod = (if (cached != null) richerVod(item.vod, cached) else item.vod).withProxy(imgProxy)
+        currentSite = item.site
+        current = vod
+        detailAlts = emptyList()
+        detailAltNote = ""
+        loadRelated(vod, item.site)
+        val line = PlayParser.lines(vod, item.site.api).firstOrNull { it.episodes.isNotEmpty() }
+            ?: run {
+                detailAltNote = "这个源也没给出可播的线路"
+                return
+            }
+        val episode = line.episodes.firstOrNull() ?: return
+        play(vod, item.site, line, 0, episode, 0)
+    }
 
     // ------------------------------------------------------------ 分类浏览
 
@@ -1656,7 +1733,25 @@ class AppState(private val context: Context) {
     // ------------------------------------------------------------ 播放
 
     fun play(vod: Vod, site: TvSite, line: PlayLine, lineIndex: Int, episode: Episode, episodeIndex: Int, startMs: Long = 0L) {
-        if (episode.url.isBlank()) return
+        if (episode.url.isBlank()) {
+            // 以前这里直接 return：点「播放」什么都不发生，用户以为按钮坏了。
+            // 这条线没有地址就顺着找同片里第一条真能播的线路，一步到位，并说明为什么换线。
+            val alt = PlayParser.lines(vod, site.api)
+                .asSequence()
+                .flatMap { l -> l.episodes.asSequence().map { l to it } }
+                .firstOrNull { (_, e) -> e.url.startsWith("http") }
+            if (alt != null && alt.second.url != episode.url) {
+                android.widget.Toast
+                    .makeText(context, "「${line.name}」没有可播地址，已切到「${alt.first.name}」", android.widget.Toast.LENGTH_SHORT)
+                    .show()
+                play(vod, site, alt.first, 0, alt.second, 0, startMs)
+            } else {
+                android.widget.Toast
+                    .makeText(context, "这个源没有可播地址，换个源试试", android.widget.Toast.LENGTH_SHORT)
+                    .show()
+            }
+            return
+        }
         rememberLine(line.name)
         val entry = HistoryEntry(
             site = StoredSite.of(site),
@@ -1718,13 +1813,20 @@ class AppState(private val context: Context) {
         )
     }
 
-    private fun launchPlayer(url: String, title: String, entry: HistoryEntry, session: PlayerSession?) {
+    private fun launchPlayer(
+        url: String,
+        title: String,
+        entry: HistoryEntry,
+        session: PlayerSession?,
+        previewSec: Int = 0
+    ) {
         val intent = Intent(context, PlayerActivity::class.java)
             .putExtra(PlayerActivity.EXTRA_URL, url)
             .putExtra(PlayerActivity.EXTRA_TITLE, title)
             .putExtra(PlayerActivity.EXTRA_PROGRESS, Library.entryToJson(entry))
             .putExtra(PlayerActivity.EXTRA_SESSION, session?.toJson().orEmpty())
             .putExtra(PlayerActivity.EXTRA_PARSES, encodeParses(parses))
+            .putExtra(PlayerActivity.EXTRA_PREVIEW, previewSec)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
     }

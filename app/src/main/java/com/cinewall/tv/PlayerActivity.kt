@@ -1,12 +1,15 @@
 package com.cinewall.tv
 
+import android.app.PictureInPictureParams
 import android.content.Context
+import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Bundle
 import android.view.KeyEvent
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -50,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -134,7 +138,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** 最后一次按键/触摸时间：控制层靠它实现「6 秒无操作自动收起」。 */
     private var lastInteract = System.currentTimeMillis()
-    private val speedState = mutableFloatStateOf(1f)
+    private val speedState = mutableFloatStateOf(1f)   // 进 onCreate 时用 Store 里上次的值覆盖
 
     /** 跳过片头/片尾（毫秒，0 = 关）。开播时读一次，设置改了下次播放生效。 */
     private var skipIntroMs = 0L
@@ -186,9 +190,15 @@ class PlayerActivity : ComponentActivity() {
     private var hintJob: Job? = null
     /** 拖动预览的进度（0~1），-1 = 没在拖；用来在底部画一根预览进度条。 */
     private val dragPreview = mutableFloatStateOf(-1f)
+    /** 播放手势的首次引导：只弹一次，看过就记进 Store。 */
+    private val gestureTip = mutableStateOf(false)
+    /** 试看倒计时（秒）。>0 表示这是「长按源行试看」的一次预览，到点自动退出。 */
+    private val previewLeft = mutableIntStateOf(0)
+    /** 小窗（画中画）里不画任何控制层：那点面积只放画面。 */
+    private val inPip = mutableStateOf(false)
     private val audio by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     private var rescuing = false
-    private val scaleState = mutableIntStateOf(0)
+    private val scaleState = mutableIntStateOf(0)      // 同上：默认值会被 Store 覆盖
     private val posMs = mutableLongStateOf(0L)
     private val durMs = mutableLongStateOf(0L)
     private val playing = mutableStateOf(false)
@@ -207,6 +217,17 @@ class PlayerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // 倍速与画面比例跟着上一次走：切集/换片/退出去再进来都保持，不用每次重设
+        speedState.floatValue = Store.playSpeed(this)
+        scaleState.intValue = Store.playScale(this)
+        if (!Store.gestureTipShown(this)) {
+            gestureTip.value = true
+            lifecycleScope.launch {
+                kotlinx.coroutines.delay(7000)
+                gestureTip.value = false
+                Store.markGestureTipShown(this@PlayerActivity)
+            }
+        }
         SpiderRuntime.attach(applicationContext)
         // 到这里 Context 才真正可用（见 subtitleState 上面的注释）
         subtitleState.value = Store.subtitleUrl(this)
@@ -215,6 +236,16 @@ class PlayerActivity : ComponentActivity() {
         danFile = Store.danmakuFile(this)
         autoFallback.value = Store.autoFallback(this)
 
+        previewLeft.intValue = intent.getIntExtra(EXTRA_PREVIEW, 0)
+        if (previewLeft.intValue > 0) {
+            lifecycleScope.launch {
+                while (previewLeft.intValue > 0) {
+                    kotlinx.coroutines.delay(1000)
+                    previewLeft.intValue -= 1
+                }
+                if (!isFinishing) finish()
+            }
+        }
         val url = intent.getStringExtra(EXTRA_URL).orEmpty()
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         entry = Library.entryFromJson(intent.getStringExtra(EXTRA_PROGRESS))
@@ -1233,7 +1264,7 @@ class PlayerActivity : ComponentActivity() {
                     }
             )
 
-            if (showControls.value) {
+            if (showControls.value && !inPip.value) {
                 Column(Modifier.fillMaxSize()) {
                     TopBar(session)
                     Spacer(Modifier.weight(1f))
@@ -1274,6 +1305,44 @@ class PlayerActivity : ComponentActivity() {
                 )
             }
 
+            if (previewLeft.intValue > 0 && !inPip.value) {
+                Row(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 18.dp, end = 26.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xCC000000))
+                        .clickable {
+                            // 点一下就把「试看」升级成正式观看，不再自动退出
+                            previewLeft.intValue = 0
+                            flashHint("继续观看")
+                        }
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("试看 ${previewLeft.intValue} 秒", color = Color(0xFFF3C767), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(10.dp))
+                    Text("点此继续看", color = Color(0xFFEAEAEA), fontSize = 12.sp)
+                }
+            }
+
+            if (gestureTip.value && !inPip.value) {
+                Column(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 26.dp, bottom = 96.dp)
+                        .background(Color(0xD9000000), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 18.dp, vertical = 14.dp)
+                ) {
+                    Text("播放手势（只提示这一次）", color = Color(0xFFF3C767), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                    Text("横向拖：快进 / 快退（全屏宽 120 秒）", color = Color(0xFFEAEAEA), fontSize = 12.sp)
+                    Text("右半屏上下拖：音量", color = Color(0xFFEAEAEA), fontSize = 12.sp)
+                    Text("左半屏上下拖：亮度", color = Color(0xFFEAEAEA), fontSize = 12.sp)
+                    Text("双击左 / 右 1/3：±10 秒；双击中间：暂停", color = Color(0xFFEAEAEA), fontSize = 12.sp)
+                }
+            }
+
             val err = errorText.value
             if (!err.isNullOrBlank()) {
                 Column(
@@ -1311,6 +1380,10 @@ class PlayerActivity : ComponentActivity() {
                                 Text("换源", color = Color.White, fontSize = 13.sp)
                             }
                         }
+                        // 三个都救不回来时总得有个出口，不用去摸返回键
+                        OutlinedButton(onClick = { finish() }) {
+                            Text("返回", color = Color.White, fontSize = 13.sp)
+                        }
                     }
                 }
             } else if (resolving.value) {
@@ -1328,6 +1401,38 @@ class PlayerActivity : ComponentActivity() {
                 "换源" -> SourceSheet(session)
                 "更多" -> MoreSheet(session)
             }
+        }
+    }
+
+    /** 缩成画中画小窗：16:9，退到桌面上继续播。 */
+    private fun enterPip() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) {
+            flashHint("这台设备不支持画中画")
+            return
+        }
+        val ok = runCatching {
+            val builder = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                builder.setAutoEnterEnabled(false)
+                builder.setSeamlessResizeEnabled(true)
+            }
+            enterPictureInPictureMode(builder.build())
+        }.getOrDefault(false)
+        if (!ok) flashHint("画中画进入失败，可能被系统设置关掉了")
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip.value = isInPictureInPictureMode
+        if (isInPictureInPictureMode) {
+            showControls.value = false
+            sheet.value = null
+            gestureHint.value = ""
+            dragPreview.floatValue = -1f
         }
     }
 
@@ -1420,6 +1525,7 @@ class PlayerActivity : ComponentActivity() {
                 PlayerChip("倍速 ×${trimSpeed(speedState.floatValue)}") { sheet.value = "倍速" }
                 PlayerChip("比例 ${scaleName(scaleState.intValue)}") {
                     scaleState.intValue = (scaleState.intValue + 1) % 3
+                    Store.savePlayScale(this@PlayerActivity, scaleState.intValue)
                 }
                 if ((session?.sources?.size ?: 0) > 1) {
                     PlayerChip("换源") { sheet.value = "换源" }
@@ -1591,6 +1697,7 @@ class PlayerActivity : ComponentActivity() {
                             .clickable {
                                 speedState.floatValue = value
                                 player?.setPlaybackSpeed(value)
+                                Store.savePlaySpeed(this@PlayerActivity, value)
                                 sheet.value = null
                             }
                             .padding(vertical = 10.dp)
@@ -1621,6 +1728,23 @@ class PlayerActivity : ComponentActivity() {
                 Text(
                     "源：${session?.site?.name.orEmpty()}（${session?.site?.type?.let { "type $it" }.orEmpty()}）",
                     color = Color(0xFF9A9A9A), fontSize = 12.sp
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "画中画：缩成小窗继续播，可以退出去翻别的片",
+                    color = Color(0xFF9A9A9A), fontSize = 12.sp
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "进入画中画",
+                    color = Color(0xFFF3C767), fontSize = 14.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            sheet.value = null
+                            enterPip()
+                        }
+                        .padding(vertical = 9.dp)
                 )
                 TrackSection(tracksState.value, C.TRACK_TYPE_AUDIO)
                 TrackSection(tracksState.value, C.TRACK_TYPE_TEXT)
@@ -1811,6 +1935,7 @@ class PlayerActivity : ComponentActivity() {
         const val EXTRA_SESSION = "session"
         const val EXTRA_PARSES = "parses"
         const val EXTRA_HEADER = "header"
+        const val EXTRA_PREVIEW = "preview_sec"
         private const val TAG = "CineWallPlayer"
         private const val UA =
             "Mozilla/5.0 (Linux; Android 13; SM-A536B) AppleWebKit/537.36 (KHTML, like Gecko) " +

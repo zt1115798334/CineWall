@@ -1269,6 +1269,18 @@ private fun DisplayPanel(state: AppState) {
             Text(if (state.forceCompact) "已开启 · 点此关闭" else "已关闭 · 点此开启", color = Gold, fontSize = 13.sp)
         }
     }
+    // 播放手势说明看过了就再也不弹，想再看一遍从这里点
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("播放手势引导", color = TextDim, fontSize = 13.sp)
+        Spacer(Modifier.width(10.dp))
+        TextButton(onClick = {
+            Store.resetGestureTip(state.ctx)
+            android.widget.Toast.makeText(state.ctx, "下次播放会再显示一次手势说明", android.widget.Toast.LENGTH_SHORT).show()
+        }) {
+            Text("重新显示", color = Gold, fontSize = 13.sp)
+        }
+        Text("横向拖快进、右半屏音量、左半屏亮度", color = TextDim, fontSize = 11.sp)
+    }
     // 首页内容口径：默认只摆影视，跟影视仓一致；关掉会把音乐/MV/教程类条目一起铺上来
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("首页只摆影视", color = TextDim, fontSize = 13.sp)
