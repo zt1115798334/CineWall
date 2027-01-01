@@ -1909,13 +1909,18 @@ class AppState(private val context: Context) {
         browseHasMore = true
         browseLoading = false
         browseError = null
-        val first = siteClasses[site.key].orEmpty().firstOrNull()
+        val cached = siteClasses[site.key].orEmpty()
+        val first = cached.firstOrNull()
         browseClass = first
         screen = Screen.Category
-        if (first == null) {
+        // 苹果 CMS 铺墙时拿到的是「详情接口的 1 条占位分类」，这种不可信：
+        // 站里明明有 30 多个分类，照着那 1 条去取片只会回 0 部。少于 2 条就当没有，重新按 ac=list 取。
+        val usable = first != null && (site.isSpider || cached.size > 1)
+        if (!usable) {
             // 墙还没铺到这个站（或者它刚才没回包）时，分类表是空的。
             // 以前这里直接退化成「该分类下没有内容」——用户看到的是「站里明明有片，分类页却是空的」。
             // 影视仓的做法是进分类页就先把这个站的分类拉一遍，这里照做。
+            browseClass = null
             loadSiteClasses(site)
         } else {
             loadCategoryPage(reset = true)
@@ -1934,16 +1939,14 @@ class AppState(private val context: Context) {
         browseClassesLoading = true
         browseClassesError = null
         scope.launch {
-            val page = runCatching { cms.home(site) }.getOrNull()
+            // 苹果 CMS 的详情接口只回 1 条占位分类，完整分类表要走 ac=list（CmsClient.classes 已处理）
+            val classes = runCatching { cms.classes(site) }.getOrDefault(emptyList())
             browseClassesLoading = false
-            val classes = page?.classes.orEmpty()
             if (classes.isEmpty()) {
                 browseClassesError = "这个源没返回分类（可能只支持搜索，或这会儿接口不通）"
                 return@launch
             }
             siteClasses = siteClasses + (site.key to classes)
-            val flt = page?.filters.orEmpty()
-            if (flt.isNotBlank()) mergeSiteFilters(mapOf(site.key to flt))
             // 用户可能已经返回上一页了：只有还停在这个站才继续往下取片
             if (browseSite?.key != site.key) return@launch
             browseClass = classes.first()
@@ -1954,7 +1957,9 @@ class AppState(private val context: Context) {
     /** 分类页「重试」：分类表都没拉到时先补分类，再拉分页。 */
     fun retryClasses() {
         val site = browseSite ?: return
-        if (siteClasses[site.key].orEmpty().isEmpty()) loadSiteClasses(site) else loadCategoryPage(reset = true)
+        val cached = siteClasses[site.key].orEmpty()
+        // 同上：1 条的「占位分类」不可信，重试也要按 ac=list 重新取
+        if (cached.size <= 1 && !site.isSpider) loadSiteClasses(site) else loadCategoryPage(reset = true)
     }
 
     fun selectClass(cls: VodClass) {

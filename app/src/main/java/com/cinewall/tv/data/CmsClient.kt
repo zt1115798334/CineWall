@@ -104,6 +104,21 @@ class CmsClient {
         page(site, if (site.isSpider) emptyMap() else mapOf("ac" to "detail"))
 
     /**
+     * 取站点的**完整分类表**。
+     *
+     * 苹果 CMS 只有在 `ac=list` 时才吐全部 `class`；`ac=detail` 只回 1 条占位分类
+     * （实测非凡 31 类→1 条、无尽 63 类→1 条）。铺墙走 detail 是为了海报，
+     * 但分类页必须另外按 list 取一次，否则「分类页点进去 0 部」。
+     */
+    suspend fun classes(site: TvSite): List<VodClass> {
+        if (site.isSpider) return runCatching { home(site).classes }.getOrDefault(emptyList())
+        val fromList = runCatching { page(site, mapOf("ac" to "list")).classes }.getOrDefault(emptyList())
+        if (fromList.isNotEmpty()) return fromList
+        // 少数站不认 ac=list：退回 detail（分类少但不至于空）
+        return runCatching { home(site).classes }.getOrDefault(emptyList())
+    }
+
+    /**
      * 只取 spider 的首页推荐（`homeVideoContent`）。
      * 影视墙只需要一行海报，走这条路比 `homeContent` 少一大截数据量，也不会把 99 个站的分类表全拉一遍。
      */
