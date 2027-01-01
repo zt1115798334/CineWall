@@ -728,7 +728,10 @@ fun ConfigScreen(state: AppState) {
             Button(
                 onClick = {
                     Store.saveSubtitleUrl(localCtx, subtitleUrl)
+                    // 直播源换了地址就丢掉上一份频道缓存，免得 B 站还没拉到时先显示 A 站的台
+                    val oldLive = Store.liveUrl(localCtx)
                     Store.saveLiveUrl(localCtx, liveUrl)
+                    if (oldLive.trim() != liveUrl.trim()) Store.clearLiveCache(localCtx)
                     Store.saveEpgUrl(localCtx, epgUrl)
                     Store.saveSkipIntroSec(localCtx, skipIntro.toIntOrNull() ?: 0)
                     Store.saveSkipOutroSec(localCtx, skipOutro.toIntOrNull() ?: 0)

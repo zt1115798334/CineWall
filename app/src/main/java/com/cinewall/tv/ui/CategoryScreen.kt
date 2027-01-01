@@ -142,6 +142,16 @@ fun CategoryScreen(state: AppState) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // 「清除」放最前面：筛选条是横向滚动的，排在几十个胶囊最后面时
+                // 用户得一路滑到尾巴才找得到，等于没有这个入口。
+                val summary = Filters.summary(state.browseFilter)
+                if (summary.isNotEmpty()) {
+                    item {
+                        TextButton(onClick = { state.clearFilters() }) {
+                            Text("清除（$summary）", color = Gold, fontSize = 12.sp)
+                        }
+                    }
+                }
                 filterGroups.forEach { group ->
                     item {
                         Text(group.name, color = TextDim, fontSize = 12.sp)
@@ -150,16 +160,6 @@ fun CategoryScreen(state: AppState) {
                         val picked = state.browseFilter[group.key]
                         val selected = if (value.v.isBlank()) picked.isNullOrBlank() else picked == value.v
                         Pill(value.n, selected = selected) { state.selectFilter(group.key, value.v) }
-                    }
-                }
-                val summary = Filters.summary(state.browseFilter)
-                item {
-                    TextButton(onClick = { state.clearFilters() }) {
-                        Text(
-                            text = if (summary.isEmpty()) "清除筛选" else "清除（$summary）",
-                            color = if (summary.isEmpty()) TextDim else Gold,
-                            fontSize = 12.sp
-                        )
                     }
                 }
             }

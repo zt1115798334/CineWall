@@ -65,6 +65,13 @@ object Store {
     private const val KEY_LIVE_BAD = "live_bad"
 
     /**
+     * 上次拉到的直播源原文（m3u/txt）。
+     * 存盘的理由：直播列表每次都要现拉，网一抖或列表站超时，进直播页就是「未加载」，
+     * 用户得自己点「重新加载」才看到频道。存下来就能开页即出，再后台刷新。
+     */
+    private const val KEY_LIVE_CACHE = "live_cache"
+
+    /**
      * 各站点自带的 filters（分类页「地区/年份/类型」那排）。
      * 存盘的理由：它随影视墙刷新一起下发，冷启动到刷新完的这 20 多秒里，
      * 先进「分类」的用户看到的是一排空白——等于这功能没做。
@@ -151,6 +158,21 @@ object Store {
 
     fun saveLiveUrl(context: Context, value: String) {
         sp(context).edit().putString(KEY_LIVE, value.trim()).apply()
+    }
+
+    /** 上次成功拉到的直播源原文；换直播源时清空，免得把 A 站的频道当成 B 站的。 */
+    fun liveCache(context: Context): String = sp(context).getString(KEY_LIVE_CACHE, "").orEmpty()
+
+    fun saveLiveCache(context: Context, text: String) {
+        runCatching {
+            // 列表一般 100~300KB，留 400K 上限，超了就说明不是正常 m3u
+            if (text.length in 1..400_000) sp(context).edit().putString(KEY_LIVE_CACHE, text).apply()
+            else sp(context).edit().remove(KEY_LIVE_CACHE).apply()
+        }
+    }
+
+    fun clearLiveCache(context: Context) {
+        runCatching { sp(context).edit().remove(KEY_LIVE_CACHE).apply() }
     }
 
     /** 搜索历史：电视上打字太难，能点回来的词比什么都值钱。最多留 12 条，新的排前面。 */

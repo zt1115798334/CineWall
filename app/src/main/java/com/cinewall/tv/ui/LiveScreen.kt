@@ -68,7 +68,8 @@ fun LiveScreen(state: AppState) {
     var liveUrl by remember { mutableStateOf(Store.liveUrl(context)) }
     val epgUrl = remember { Store.epgUrl(context) }
 
-    var channels by remember { mutableStateOf<List<LiveChannel>>(emptyList()) }
+    // 先吃上次存下来的频道列表：直播页一打开就该有台，而不是「未加载」等用户点重新加载
+    var channels by remember { mutableStateOf(LiveSource.parse(Store.liveCache(context))) }
     var guide by remember { mutableStateOf(EpgGuide.EMPTY) }
     var guideNote by remember { mutableStateOf("") }
     var group by remember { mutableStateOf("全部") }
@@ -110,6 +111,7 @@ fun LiveScreen(state: AppState) {
                 note = "几条公开直播源这会儿都拉不到（网络可能把它们拦了）。可以自己填一个 m3u 地址。"
             } else {
                 liveUrl = hit
+                if (Store.liveUrl(context).trim() != hit.trim()) Store.clearLiveCache(context)
                 Store.saveLiveUrl(context, hit)
                 note = ""
             }
@@ -156,11 +158,25 @@ fun LiveScreen(state: AppState) {
         note = ""
         scope.launch {
             val text = runCatching { CmsClient().raw(liveUrl) }
-                .getOrElse { note = "拉取直播源失败：${it.message}"; loading = false; return@launch }
+                .getOrElse {
+                    // 拉不到就用上次缓存的台，别把整页清空
+                    note = if (channels.isNotEmpty()) {
+                        "远程列表没拉到（${it.message}），先用上次缓存的 ${channels.size} 个频道"
+                    } else {
+                        "拉取直播源失败：${it.message}"
+                    }
+                    loading = false
+                    return@launch
+                }
             val parsed = LiveSource.parse(text)
-            channels = parsed
-            if (parsed.isNotEmpty()) group = parsed.first().group
-            if (parsed.isEmpty()) note = "这个地址里没解析出频道（支持 m3u 与 TVBox txt 列表）"
+            if (parsed.isNotEmpty()) {
+                Store.saveLiveCache(context, text)
+                channels = parsed
+                group = parsed.first().group
+                note = ""
+            } else if (channels.isEmpty()) {
+                note = "这个地址里没解析出频道（支持 m3u 与 TVBox txt 列表）"
+            }
             loading = false
         }
         loadEpg()

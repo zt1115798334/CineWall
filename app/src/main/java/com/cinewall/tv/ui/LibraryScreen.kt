@@ -77,7 +77,7 @@ fun LibraryScreen(state: AppState) {
                     ) {
                         items(state.history) { entry ->
                             PosterCard(
-                                vod = entry.toVod().copy(remarks = entry.progressText()),
+                                vod = state.withPoster(entry.toVod()).copy(remarks = entry.progressText()),
                                 width = Ui.rowCard,
                                 onClick = { state.resume(entry) },
                                 onLongPress = { state.removeHistory(entry) }
@@ -102,7 +102,7 @@ fun LibraryScreen(state: AppState) {
                     ) {
                         items(state.favorites) { favorite ->
                             PosterCard(
-                                vod = favorite.toVod(),
+                                vod = state.withPoster(favorite.toVod()),
                                 width = Ui.rowCard,
                                 onClick = { state.openDetail(favorite.toVod(), favorite.site.toSite()) },
                                 onLongPress = { state.removeFavorite(favorite) }

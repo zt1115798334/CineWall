@@ -179,6 +179,7 @@ private fun WallBody(
                             HistoryGridRow(
                                 chunk,
                                 columns,
+                                patch = { vod -> state.withPoster(vod) },
                                 onLongPress = { entry ->
                                     state.removeHistory(entry)
                                     state.toast("已从观看记录删掉「${entry.name}」")
@@ -362,6 +363,8 @@ private fun GridRow(
 private fun HistoryGridRow(
     entries: List<HistoryEntry>,
     columns: Int,
+    /** 补图钩子：历史记录里 pic 为空时按片名从海报库取（详见 AppState.withPoster）。 */
+    patch: (Vod) -> Vod = { it },
     onLongPress: ((HistoryEntry) -> Unit)? = null,
     onOpen: (HistoryEntry) -> Unit
 ) {
@@ -373,7 +376,7 @@ private fun HistoryGridRow(
     ) {
         entries.forEach { entry ->
             PosterCard(
-                vod = entry.toVod().copy(remarks = entry.progressText()),
+                vod = patch(entry.toVod()).copy(remarks = entry.progressText()),
                 modifier = Modifier.weight(1f),
                 width = null,
                 onLongPress = onLongPress?.let { cb -> { cb(entry) } }

@@ -2106,6 +2106,18 @@ class AppState(private val context: Context) {
         )
     }
 
+    /**
+     * 给「继续观看 / 历史」这类不在墙上的条目补海报。
+     * 这些条目存的是当时那条记录的 pic，源不给图时就是空的，界面上会变成「士」「紫」这种首字占位；
+     * 而海报库里同一部片很可能已经有图（墙上那张），按干净片名取回来贴上就行。
+     */
+    fun withPoster(vod: Vod): Vod {
+        if (vod.pic.isNotBlank()) return vod
+        val key = Aggregator.nameKey(vod.name)
+        val hit = PosterStore.get(key)
+        return if (hit.isNotBlank()) vod.copy(pic = hit) else vod
+    }
+
     /** 从历史里直接续播（URL 可能过期，过期就提示回详情重选线路）。 */
     fun resume(entry: HistoryEntry) {
         if (entry.episodeUrl.isBlank()) {
