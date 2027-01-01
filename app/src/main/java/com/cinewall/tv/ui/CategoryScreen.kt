@@ -176,6 +176,7 @@ fun CategoryScreen(state: AppState) {
                             state.browseLoading || state.browseClassesLoading -> "正在加载…"
                             failing -> (state.browseClassesError ?: state.browseError!!)
                             classesMissing -> "这个源没返回分类"
+                            state.browseEmptyClass -> "这个分类站点本身就没放片，换上面别的分类看看"
                             else -> "该分类下没有内容"
                         },
                         color = TextDim,

@@ -1924,7 +1924,7 @@ class AppState(private val context: Context) {
             browseClass = null
             loadSiteClasses(site)
         } else {
-            loadCategoryPage(reset = true)
+            loadCategoryPage(reset = true, autoSkip = true)
         }
     }
 
@@ -1933,6 +1933,10 @@ class AppState(private val context: Context) {
         private set
 
     var browseClassesError by mutableStateOf<String?>(null)
+        private set
+
+    /** 用户点的这一格分类，站点自己就是空的（不是加载失败，也不代表 App 坏了）。 */
+    var browseEmptyClass by mutableStateOf(false)
         private set
 
     private fun loadSiteClasses(site: TvSite) {
@@ -1955,7 +1959,7 @@ class AppState(private val context: Context) {
             // 用户可能已经返回上一页了：只有还停在这个站才继续往下取片
             if (browseSite?.key != site.key) return@launch
             browseClass = picked
-            loadCategoryPage(reset = true)
+            loadCategoryPage(reset = true, autoSkip = true)
         }
     }
 
@@ -2004,6 +2008,7 @@ class AppState(private val context: Context) {
         browseItems = emptyList()
         browsePage = 1
         browseHasMore = true
+        browseEmptyClass = false
         loadCategoryPage(reset = true)
     }
 
@@ -2015,6 +2020,7 @@ class AppState(private val context: Context) {
         browseItems = emptyList()
         browsePage = 1
         browseHasMore = true
+        browseEmptyClass = false
         loadCategoryPage(reset = true)
     }
 
@@ -2024,6 +2030,7 @@ class AppState(private val context: Context) {
         browseItems = emptyList()
         browsePage = 1
         browseHasMore = true
+        browseEmptyClass = false
         loadCategoryPage(reset = true)
     }
 
@@ -2032,7 +2039,7 @@ class AppState(private val context: Context) {
         loadCategoryPage(reset = false)
     }
 
-    private fun loadCategoryPage(reset: Boolean) {
+    private fun loadCategoryPage(reset: Boolean, autoSkip: Boolean = false) {
         val site = browseSite ?: return
         val cls = browseClass ?: return
         if (browseLoading) return
@@ -2052,16 +2059,20 @@ class AppState(private val context: Context) {
                 return@launch
             }
             if (page.list.isEmpty()) {
-                // 卡在站点第一个「空壳分类」上时自动往后找一个有片的分类（只跳一次，不回跳）
-                if (reset) {
-                    val defaultId = siteClasses[site.key].orEmpty().firstOrNull()?.typeId
-                    if (cls.typeId == defaultId) {
-                        val next = runCatching { nextNonEmptyClass(site, cls) }.getOrNull()
-                        if (next != null) {
+                // 默认落在站点给的「空壳分类」上时自动往后找一个有片的分类。
+                // 注意：这里必须在本协程里直接取，不能再递归调 loadCategoryPage——
+                // 那样会被上面的 browseLoading 守卫挡回去，loading 一直不落，界面就卡在「正在加载」。
+                if (reset && autoSkip) {
+                    val next = runCatching { nextNonEmptyClass(site, cls) }.getOrNull()
+                    if (next != null) {
+                        val page2 = runCatching { cms.category(site, next.typeId, 1, browseFilter) }.getOrNull()
+                        if (page2 != null && page2.list.isNotEmpty()) {
                             browseClass = next
                             browsePage = 1
                             browseHasMore = true
-                            loadCategoryPage(reset = true)
+                            browseItems = page2.list.withProxy(imgProxy)
+                            browseLoading = false
+                            browseError = null
                             return@launch
                         }
                     }
@@ -2069,8 +2080,10 @@ class AppState(private val context: Context) {
                 browseHasMore = false
                 browseLoading = false
                 browseError = null
+                browseEmptyClass = reset && browsePage == 1
                 return@launch
             }
+            browseEmptyClass = false
             val before = if (reset) emptyList() else browseItems
             val merged = (before + page.list).distinctBy { "${it.id}|${it.name}" }
             browseItems = merged.withProxy(imgProxy)
@@ -2094,6 +2107,7 @@ class AppState(private val context: Context) {
         browseItems = emptyList()
         browsePage = 1
         browseHasMore = true
+        browseEmptyClass = false
         loadCategoryPage(reset = true)
     }
 
