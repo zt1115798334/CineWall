@@ -53,7 +53,8 @@ object BuiltinSources {
   ],
   "urls": [
     {"name":"多仓·鹏九系","url":"https://mcp2016.github.io/TVBox/pj.json"},
-    {"name":"多仓·szyyds","url":"https://szyyds.cn/tv/x.json"}
+    {"name":"多仓·szyyds","url":"https://szyyds.cn/tv/x.json"},
+    {"name":"多仓·ztha","url":"https://ztha.top/TVBox/thdjk.json"}
   ]
 }
 """
