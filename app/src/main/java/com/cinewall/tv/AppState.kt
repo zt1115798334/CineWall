@@ -49,6 +49,7 @@ import com.cinewall.tv.data.withProxy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -1947,11 +1948,44 @@ class AppState(private val context: Context) {
                 return@launch
             }
             siteClasses = siteClasses + (site.key to classes)
+            // 有些站的第一个分类是空壳（实测非凡「电影片」t=1 回 0 条，动作片 t=6 才 4652 条）。
+            // 进页就落在空分类上，用户看到的就是「站里有 10 万部片，分类页却说没有内容」。
+            // 这里先并发试前几个分类，挑第一个真出片的当默认分类。
+            val picked = pickFirstNonEmptyClass(site, classes)
             // 用户可能已经返回上一页了：只有还停在这个站才继续往下取片
             if (browseSite?.key != site.key) return@launch
-            browseClass = classes.first()
+            browseClass = picked
             loadCategoryPage(reset = true)
         }
+    }
+
+    /** 取前几个分类各试一页，挑第一个真出片的；都不出片就退回第一个分类（交给页面给准确提示）。 */
+    private suspend fun pickFirstNonEmptyClass(site: TvSite, classes: List<VodClass>): VodClass = coroutineScope {
+        val head = classes.take(6)
+        if (head.isEmpty()) return@coroutineScope classes.first()
+        val probes = head.map { cls ->
+            async(Dispatchers.IO) {
+                val page = runCatching { cms.category(site, cls.typeId, 1) }.getOrNull()
+                cls to page?.list.orEmpty().size
+            }
+        }
+        val hits = probes.awaitAll()
+        hits.firstOrNull { it.second > 0 }?.first ?: classes.first()
+    }
+
+    /** 当前分类之后，往后找一个真出片的分类（用于自动跳过空壳分类）。 */
+    private suspend fun nextNonEmptyClass(site: TvSite, current: VodClass): VodClass? = coroutineScope {
+        val classes = siteClasses[site.key].orEmpty()
+        val from = classes.indexOfFirst { it.typeId == current.typeId }.coerceAtLeast(0) + 1
+        val tail = classes.drop(from).take(6)
+        if (tail.isEmpty()) return@coroutineScope null
+        val probes = tail.map { cls ->
+            async(Dispatchers.IO) {
+                val page = runCatching { cms.category(site, cls.typeId, 1) }.getOrNull()
+                cls to page?.list.orEmpty().size
+            }
+        }
+        probes.awaitAll().firstOrNull { it.second > 0 }?.first
     }
 
     /** 分类页「重试」：分类表都没拉到时先补分类，再拉分页。 */
@@ -2018,6 +2052,20 @@ class AppState(private val context: Context) {
                 return@launch
             }
             if (page.list.isEmpty()) {
+                // 卡在站点第一个「空壳分类」上时自动往后找一个有片的分类（只跳一次，不回跳）
+                if (reset) {
+                    val defaultId = siteClasses[site.key].orEmpty().firstOrNull()?.typeId
+                    if (cls.typeId == defaultId) {
+                        val next = runCatching { nextNonEmptyClass(site, cls) }.getOrNull()
+                        if (next != null) {
+                            browseClass = next
+                            browsePage = 1
+                            browseHasMore = true
+                            loadCategoryPage(reset = true)
+                            return@launch
+                        }
+                    }
+                }
                 browseHasMore = false
                 browseLoading = false
                 browseError = null
