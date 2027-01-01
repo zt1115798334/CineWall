@@ -73,9 +73,11 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             val obj = runCatching { JsonParser.parseString(inline) }.getOrNull()
                 ?.takeIf { it.isJsonObject }?.asJsonObject
             if (obj != null) {
-                parseSites(obj).forEach { out[it.key] = it }
-                parseSpiderSources(obj).forEach { spiderSources[it.key] = it }
-                parseParses(obj).forEach { parseSet["${it.name}|${it.url}"] = it }
+                // 内联 JSON 没有配置文件地址，base 用空串：相对地址补不出来就保留原样，
+                // 比强行拼出一个错的绝对地址更安全。
+                parseSites(obj, "").forEach { out[it.key] = it }
+                parseSpiderSources(obj, "").forEach { spiderSources[it.key] = it }
+                parseParses(obj, "").forEach { parseSet["${it.name}|${it.url}"] = it }
                 return LoadedConfig(
                     sites = out.values.toList(),
                     imgProxy = ImgProxy(),
@@ -181,10 +183,10 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
             ?.takeIf { it.isJsonObject }?.asJsonObject
             ?: return Ingest(0, null, "不是合法 JSON（可能是加密配置）")
 
-        parseSpiderSources(obj).forEach { spiderSources[it.key] = it }
-        parseParses(obj).forEach { parseSet["${it.name}|${it.url}"] = it }
+        parseSpiderSources(obj, url).forEach { spiderSources[it.key] = it }
+        parseParses(obj, url).forEach { parseSet["${it.name}|${it.url}"] = it }
         var added = 0
-        parseSites(obj).forEach { out[it.key] = it; added++ }
+        parseSites(obj, url).forEach { out[it.key] = it; added++ }
 
         val template = obj.str("imgProxy")
         if (template.startsWith("http")) {
@@ -211,7 +213,7 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
 
         val sites = obj.arr("sites")
         val type3 = sites.count { it.isJsonObject && it.asJsonObject.intOr("type", 1) > 2 }
-        val jarApi = obj.str("spider").substringBefore(';')
+        val jarApi = absolute(obj.str("spider").substringBefore(';'), url)
         if (added == 0) {
             if (type3 > 0) {
                 val verdict = if (jarApi.startsWith("http")) probeJar(jarApi) else "未提供 spider 包地址"
@@ -302,9 +304,10 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
         return result.trim().trimEnd(';', ',', ')')
     }
 
-    private fun parseSpiderSources(obj: JsonObject): List<SpiderSource> {
+    private fun parseSpiderSources(obj: JsonObject, base: String): List<SpiderSource> {
         val rawSpider = obj.str("spider")
-        val spiderUrl = rawSpider.substringBefore(';')
+        val topJar = rawSpider.substringBefore(';')
+        val spiderUrl = absolute(topJar, base)
         val md5 = Regex("""(?i);md5;([0-9a-f]{32})""")
             .find(rawSpider)?.groupValues?.getOrNull(1).orEmpty()
         return obj.arr("sites").mapNotNull { element ->
@@ -320,12 +323,18 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
                 extElement.isJsonPrimitive && extElement.asJsonPrimitive.isString -> extElement.asString
                 else -> extElement.toString()
             }
+            // 站点级 jar 覆盖：TVBox 允许每个 site 自己指定包（`"jar":"xx.jar;md5;..."`），
+            // 饭太硬/top98 这类配置把 99 个源统一写在顶层 spider，但也有配置逐站点给。
+            val siteJarRaw = site.str("jar")
+            val siteJar = absolute(siteJarRaw.substringBefore(';'), base)
+            val siteMd5 = Regex("""(?i);md5;([0-9a-f]{32})""")
+                .find(siteJarRaw)?.groupValues?.getOrNull(1).orEmpty()
             SpiderSource(
                 key = key,
                 name = site.str("name").ifBlank { key },
                 className = className,
-                spiderUrl = spiderUrl,
-                md5 = md5,
+                spiderUrl = siteJar.ifBlank { spiderUrl },
+                md5 = siteMd5.ifBlank { md5 },
                 ext = ext,
                 filtersText = filtersText(site)
             )
@@ -337,7 +346,7 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
      * 老式单条 `"parses":["https://jx.xx/?url="]` 和新式数组对象 `[{name,type,url,ext}]`，
      * 两种都要认，否则接上饭太硬这类新格式配置就等于没接。
      */
-    private fun parseParses(obj: JsonObject): List<ParseApi> =
+    private fun parseParses(obj: JsonObject, base: String): List<ParseApi> =
         obj.arr("parses").mapNotNull { element ->
             when {
                 element.isJsonPrimitive -> {
@@ -372,12 +381,15 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
         return node.toString()
     }
 
-    private fun parseSites(obj: JsonObject): List<TvSite> =
+    private fun parseSites(obj: JsonObject, base: String): List<TvSite> =
         obj.arr("sites").mapNotNull { element ->
             if (!element.isJsonObject) return@mapNotNull null
             val o = element.asJsonObject
-            val api = o.str("api")
+            val rawApi = o.str("api")
             val type = o.intOr("type", 1)
+            // 有的配置把站点接口写成相对路径（`"./api.php/provide/vod/"`），
+            // 直接当绝对地址用就会变成「地址无效」，这里按配置文件地址补全。
+            val api = absolute(rawApi, base)
             if (api.isEmpty() || type > 2) return@mapNotNull null
             val key = o.str("key").ifEmpty { api }
             val header = mutableMapOf<String, String>()
@@ -397,6 +409,21 @@ class ConfigLoader(private val cms: CmsClient = CmsClient()) {
                 filtersText = filtersText(o)
             )
         }
+
+    /**
+     * 把配置里的相对地址补成绝对地址。
+     * TVBox 的 `"./jar/xx.jar"` 是相对**配置文件所在目录**，不是相对站点根：
+     * `http://home.jundie.top:81/top98.json` + `./jar/top98_1.jar`
+     * → `http://home.jundie.top:81/jar/top98_1.jar`。
+     * 不补的后果实测过：29 个站点全部报「地址无效：./jar/top98_1.jar」。
+     */
+    private fun absolute(raw: String, base: String): String {
+        val value = raw.trim()
+        if (value.isEmpty()) return ""
+        if (value.startsWith("http://", true) || value.startsWith("https://", true)) return value
+        if (value.startsWith("//")) return "http:${value}"
+        return resolve(base, value).ifBlank { value }
+    }
 
     private fun resolve(base: String, relative: String): String {
         val httpUrl = base.toHttpUrlOrNull() ?: return ""
