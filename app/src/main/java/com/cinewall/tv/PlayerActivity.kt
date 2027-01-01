@@ -392,10 +392,10 @@ class PlayerActivity : ComponentActivity() {
         trailText.value = ""
         watchJob?.cancel()
         watchJob = lifecycleScope.launch {
-            delay(25_000)
+            delay(15_000)
             if (!resolving.value) return@launch
             resolving.value = false
-            errorText.value = "解析超时：这个源 25 秒没给出可播地址"
+            errorText.value = "解析超时：这个源 15 秒没给出可播地址"
             Log.i(TAG, "resolve watchdog fired line=${line?.name} url=${episode.url.take(48)}")
             recoverResolveFailure(session, "解析超时")
         }
@@ -739,7 +739,12 @@ class PlayerActivity : ComponentActivity() {
      */
     private fun recoverResolveFailure(session: PlayerSession, reason: String) {
         if (!autoFallback.value || rescuing) return
-        if (rescueCount > session.lines.size + 1) return
+        if (rescueCount > session.lines.size + 1) {
+            // 降级链走到头：一定要停在「有出口」的错误卡上，别再回到黑屏
+            resolving.value = false
+            errorText.value = "这个源没有能播的线路（${reason.take(20)}），换一个源试试"
+            return
+        }
         rescuing = true
         lifecycleScope.launch {
             kotlinx.coroutines.delay(600)
