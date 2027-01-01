@@ -1398,13 +1398,34 @@ class AppState(private val context: Context) {
     }
 
     fun saveConfig(url: String, server: String) {
-        configUrl = url.trim()
-        serverUrl = server.trim()
+        val next = url.trim()
+        val nextServer = server.trim()
+        // 换了接口就必须把旧墙整面撤掉：不清的话旧源的片会一直挂在墙上，
+        // 用户看到的是「我换了新源，界面一点没变」。
+        val changed = next != configUrl || nextServer != serverUrl
+        configUrl = next
+        serverUrl = nextServer
         Store.saveConfigUrl(context, configUrl)
         Store.saveServerUrl(context, serverUrl)
         if (configUrl.isNotEmpty()) Store.pushConfigHistory(context, configUrl)
         configHistory = Store.configHistory(context)
+        if (changed) dropWallForNewConfig()
         load()
+    }
+
+    /** 换源时清墙：行、货架、分类表、筛选表、落盘缓存全部作废（收藏/历史不动）。 */
+    private fun dropWallForNewConfig() {
+        rows = emptyList()
+        wallSources = emptyList()
+        siteClasses = emptyMap()
+        siteFilters = emptyMap()
+        browseItems = emptyList()
+        browseClass = null
+        browseError = null
+        scope.launch(Dispatchers.IO) {
+            runCatching { WallCache.clear(context) }
+            runCatching { Store.saveWallConfig(context, configUrl) }
+        }
     }
 
     fun load() {
@@ -1419,7 +1440,11 @@ class AppState(private val context: Context) {
 
             // 冷启动第一屏：先把上次的墙摆出来，再谈刷新。
             // 用户对「慢」的体感几乎全在「打开后十几秒空屏」，这一步能把空屏时间压到 0。
-            if (rows.isEmpty()) {
+            // 但缓存只能属于「同一个接口」：接口换过还拿旧墙顶上，等于把旧源的片冒充新源。
+            val cachedBelongs = withContext(Dispatchers.IO) {
+                runCatching { Store.wallConfig(context) == configUrl }.getOrDefault(false)
+            }
+            if (rows.isEmpty() && cachedBelongs) {
                 val cached = withContext(Dispatchers.IO) {
                     runCatching { WallCache.load(context) }.getOrDefault(emptyList())
                 }.map { row -> row.copy(items = row.items.withProxy(imgProxy)) }
@@ -1428,6 +1453,8 @@ class AppState(private val context: Context) {
                     status = "${rows.sumOf { it.items.size }} 部片 · 缓存已出 · 刷新中…"
                 }
             }
+            if (!cachedBelongs) withContext(Dispatchers.IO) { runCatching { WallCache.clear(context) } }
+            withContext(Dispatchers.IO) { runCatching { Store.saveWallConfig(context, configUrl) } }
 
             val loaded = if (configUrl.isBlank()) {
                 LoadedConfig()
@@ -1881,14 +1908,53 @@ class AppState(private val context: Context) {
         browsePage = 1
         browseHasMore = true
         browseLoading = false
+        browseError = null
         val first = siteClasses[site.key].orEmpty().firstOrNull()
         browseClass = first
         screen = Screen.Category
         if (first == null) {
-            status = "该站点没有返回分类，无法浏览"
+            // 墙还没铺到这个站（或者它刚才没回包）时，分类表是空的。
+            // 以前这里直接退化成「该分类下没有内容」——用户看到的是「站里明明有片，分类页却是空的」。
+            // 影视仓的做法是进分类页就先把这个站的分类拉一遍，这里照做。
+            loadSiteClasses(site)
         } else {
             loadCategoryPage(reset = true)
         }
+    }
+
+    /** 分类页在拉站点分类表时的状态（跟分页加载分开，否则会互相锁死）。 */
+    var browseClassesLoading by mutableStateOf(false)
+        private set
+
+    var browseClassesError by mutableStateOf<String?>(null)
+        private set
+
+    private fun loadSiteClasses(site: TvSite) {
+        if (browseClassesLoading) return
+        browseClassesLoading = true
+        browseClassesError = null
+        scope.launch {
+            val page = runCatching { cms.home(site) }.getOrNull()
+            browseClassesLoading = false
+            val classes = page?.classes.orEmpty()
+            if (classes.isEmpty()) {
+                browseClassesError = "这个源没返回分类（可能只支持搜索，或这会儿接口不通）"
+                return@launch
+            }
+            siteClasses = siteClasses + (site.key to classes)
+            val flt = page?.filters.orEmpty()
+            if (flt.isNotBlank()) mergeSiteFilters(mapOf(site.key to flt))
+            // 用户可能已经返回上一页了：只有还停在这个站才继续往下取片
+            if (browseSite?.key != site.key) return@launch
+            browseClass = classes.first()
+            loadCategoryPage(reset = true)
+        }
+    }
+
+    /** 分类页「重试」：分类表都没拉到时先补分类，再拉分页。 */
+    fun retryClasses() {
+        val site = browseSite ?: return
+        if (siteClasses[site.key].orEmpty().isEmpty()) loadSiteClasses(site) else loadCategoryPage(reset = true)
     }
 
     fun selectClass(cls: VodClass) {

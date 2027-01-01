@@ -98,7 +98,7 @@ fun CategoryScreen(state: AppState) {
             )
             Spacer(Modifier.width(16.dp))
             Text(
-                text = if (state.browseItems.isEmpty() && state.browseLoading) {
+                text = if (state.browseItems.isEmpty() && (state.browseLoading || state.browseClassesLoading)) {
                     "正在加载…"
                 } else {
                     "第 ${state.browsePage} 页 · ${state.browseItems.size} 部"
@@ -169,18 +169,23 @@ fun CategoryScreen(state: AppState) {
         if (state.browseItems.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    val classesMissing = classes.isEmpty()
+                    val failing = state.browseError != null || state.browseClassesError != null
                     Text(
                         text = when {
-                            state.browseLoading -> "正在加载…"
-                            state.browseError != null -> state.browseError!!
+                            state.browseLoading || state.browseClassesLoading -> "正在加载…"
+                            failing -> (state.browseClassesError ?: state.browseError!!)
+                            classesMissing -> "这个源没返回分类"
                             else -> "该分类下没有内容"
                         },
                         color = TextDim,
                         fontSize = 15.sp
                     )
-                    if (state.browseError != null) {
+                    if (failing || classesMissing) {
                         Spacer(Modifier.height(12.dp))
-                        TextButton(onClick = { state.retryCategory() }) {
+                        TextButton(onClick = {
+                            if (classesMissing) state.retryClasses() else state.retryCategory()
+                        }) {
                             Text("重试", color = Gold, fontSize = 14.sp)
                         }
                         Spacer(Modifier.height(2.dp))

@@ -86,6 +86,17 @@ object Store {
         sp(context).edit().putString(KEY_CONFIG, url).apply()
     }
 
+    /**
+     * 落盘的墙「属于哪个资源接口」。换接口后旧墙必须作废，
+     * 否则冷启动会拿上一个源的片冒充新源，用户看到的就是「换了地址没变化」。
+     */
+    fun wallConfig(context: Context): String =
+        sp(context).getString("wall_config", "").orEmpty()
+
+    fun saveWallConfig(context: Context, url: String) {
+        sp(context).edit().putString("wall_config", url).apply()
+    }
+
     fun serverUrl(context: Context): String = sp(context).getString(KEY_SERVER, "").orEmpty()
 
     fun saveServerUrl(context: Context, url: String) {
