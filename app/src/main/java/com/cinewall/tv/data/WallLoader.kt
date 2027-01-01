@@ -209,7 +209,7 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
         // 被首屏收尾甩下的站也要给个说法：它们不是「没片」，是「这一轮没等到」。
         // 后台补收（retry）会覆盖成真实原因（超时/HTTP 码/分类空）。
         failed.forEach { site ->
-            onFail?.let { cb -> runCatching { cb(site.key, "没赶上这一轮（后台补收中）") } }
+            onFail?.let { cb -> runCatching { cb(site.key, "没赶上这一轮·后台补收中") } }
         }
         WallBuild(
             rows,
@@ -231,8 +231,11 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
         val timeout = timeoutOverride ?: timeoutFor(site)
         var err = ""
 
-        fun mark(reason: String) {
-            if (err.isBlank()) err = reason
+        fun mark(reason: String, force: Boolean = false) {
+            val r = reason.trim()
+            if (r.isEmpty()) return
+            // force：后面一步（完整首页）的原因比前面一步（推荐流）更接近真相，覆盖它
+            if (force || err.isBlank()) err = r
         }
 
         // spider 站先走「首页推荐」这一条轻路径，失败再退回完整首页。
@@ -242,7 +245,9 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
             }
             val video = attempt.getOrNull()
             if (video == null || video.list.isEmpty()) {
-                mark("首页推荐：" + readableErr(attempt.exceptionOrNull()?.message, video == null))
+                val detail = readableErr(attempt.exceptionOrNull()?.message, video == null)
+                // "首页推荐为空" 这类自带上下文的原文别再加前缀，否则长成「首页推荐：首页推荐为空」
+                mark(if (detail.startsWith("首页")) detail else "推荐流$detail")
             }
             if (video != null && video.list.isNotEmpty()) {
                 val filled = fillMore(site, video.list, video.classes, perRow, timeout)
@@ -254,7 +259,9 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
             }
         }
 
-        val home = homeOf(site, timeout) { reason -> mark("首页：$reason") }
+        val home = homeOf(site, timeout) { reason ->
+            mark(if (reason.startsWith("首页")) reason else "首页$reason", force = true)
+        }
             ?: return Probe(site, null, emptyList(), err = err.ifBlank { "首页无响应" })
         val resolved = home.second
         val page = home.first

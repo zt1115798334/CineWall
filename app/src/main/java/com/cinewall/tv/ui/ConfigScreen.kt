@@ -8,6 +8,7 @@ import com.cinewall.tv.data.BuiltinSources
 import com.cinewall.tv.data.Decode
 import com.cinewall.tv.data.DriveClient
 import com.cinewall.tv.data.Store
+import com.cinewall.tv.data.TvSite
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -1067,7 +1068,23 @@ fun ConfigScreen(state: AppState) {
             TextButton(onClick = { state.disableDeadSites() }) {
                 Text("停用所有「上次 0 部」的站", color = Color(0xFFE09A72), fontSize = 12.sp)
             }
-            state.sites.take(24).forEach { site ->
+            // 有失败原因的站排在最前：97 个里只看前 24 个时，最该被看见的
+            // 恰恰是「上次 0 部（超时）」这批，它们常常排在第 60 位之后。
+            val listed: List<TvSite> = run {
+                val out = ArrayList<TvSite>()
+                state.sites.forEach { site ->
+                    if (state.siteScoreOf(site.key) <= 0 && state.siteErrorOf(site.key).isNotBlank()) out += site
+                }
+                var extra = 0
+                state.sites.forEach { site ->
+                    if (extra < 24 && site !in out) {
+                        out += site
+                        extra++
+                    }
+                }
+                out
+            }
+            listed.forEach { site ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     val score = state.siteScoreOf(site.key)
                     // 没出片的站带上原因：同一个「上次 0 部」，超时和 403 该做的处置完全不同
