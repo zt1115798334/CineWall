@@ -1060,7 +1060,8 @@ fun ConfigScreen(state: AppState) {
                 "点右侧可以停用慢站：停用的站点不参与铺墙、也不参与搜索，" +
                     "99 个 spider 全开时这一项就是「怎么这么慢」的开关。" +
                     "每站前面的「上次 N 部」是它上一轮真出片数：出 0 部的停掉最划算，" +
-                    "腾出来的名额会留给还没跑过的站。",
+                    "腾出来的名额会留给还没跑过的站；0 部后面括号里是失败原因" +
+                    "（超时 / HTTP 403 / DNS 解析失败 / 分类为空），据此判断是源站挂了还是自家网络不通。",
                 color = TextDim, fontSize = 11.sp
             )
             TextButton(onClick = { state.disableDeadSites() }) {
@@ -1069,8 +1070,13 @@ fun ConfigScreen(state: AppState) {
             state.sites.take(24).forEach { site ->
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     val score = state.siteScoreOf(site.key)
+                    // 没出片的站带上原因：同一个「上次 0 部」，超时和 403 该做的处置完全不同
+                    // （前者多半是自己网络/源站慢，后者是源站把请求拒了）。
+                    val err = state.siteErrorOf(site.key)
                     Text(
-                        text = "· ${site.name}   [type ${site.type}]   ${scoreLabel(score)}   ${site.api}",
+                        text = "· ${site.name}   [type ${site.type}]   ${scoreLabel(score)}" +
+                            (if (err.isNotBlank() && score <= 0) "（$err）" else "") +
+                            "   ${site.api}",
                         color = Color(0xFFC2C2CC),
                         fontSize = 12.sp,
                         maxLines = 1,

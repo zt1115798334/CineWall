@@ -88,6 +88,8 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
         perRow: Int = 30,
         rank: ((TvSite) -> Double)? = null,
         onStat: ((String, Int, Int, Long) -> Unit)? = null,
+        /** 站点没出片时上报原因，供设置页显示。 */
+        onFail: ((String, String) -> Unit)? = null,
         // filmOnly 必须排在 onRow 之前：Kotlin 的尾随 lambda 只能绑到最后一个参数，
         // 放到最后会让 `build(...) { row, classes -> }` 直接编译不过。
         filmOnly: Boolean = true,
@@ -171,6 +173,7 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
             onStat?.let { stat ->
                 runCatching { stat(probe.site.key, probe.row?.items?.size ?: 0, probe.picRate, probe.elapsed) }
             }
+            if (probe.row == null) onFail?.invoke(probe.site.key, probe.err.ifBlank { "无片" })
             probe.row?.let { row -> onRow?.invoke(row, mapOf(probe.site.key to probe.classes)) }
         }
         out.close()
@@ -179,9 +182,11 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
 
         val classes = LinkedHashMap<String, List<VodClass>>()
         val filters = LinkedHashMap<String, String>()
+        val errs = LinkedHashMap<String, String>()
         results.forEach { probe ->
             if (probe.classes.isNotEmpty()) classes[probe.site.key] = probe.classes
             if (probe.filters.isNotBlank()) filters[probe.site.key] = probe.filters
+            if (probe.row == null) errs[probe.site.key] = probe.err.ifBlank { "无片" }
         }
         val rows = results.mapNotNull { it.row }
         // 没有回音（或被收尾取消）的站：它们的爬虫往往只是慢，不是坏了。
@@ -194,7 +199,8 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
             noGood = maxOf(expected - rows.size, 0),
             probed = expected,
             failed = failed,
-            filters = filters
+            filters = filters,
+            errs = errs
         )
     }
 
@@ -205,12 +211,21 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
         timeoutOverride: Long? = null
     ): Probe {
         val timeout = timeoutOverride ?: timeoutFor(site)
+        var err = ""
+
+        fun mark(reason: String) {
+            if (err.isBlank()) err = reason
+        }
 
         // spider 站先走「首页推荐」这一条轻路径，失败再退回完整首页。
         if (site.isSpider && !wantClasses) {
-            val video = runCatching {
+            val attempt = runCatching {
                 withTimeoutOrNull(timeout) { cms.homeVideo(site) }
-            }.getOrNull()
+            }
+            val video = attempt.getOrNull()
+            if (video == null || video.list.isEmpty()) {
+                mark("首页推荐：" + readableErr(attempt.exceptionOrNull()?.message, video == null))
+            }
             if (video != null && video.list.isNotEmpty()) {
                 val filled = fillMore(site, video.list, video.classes, perRow, timeout)
                 return Probe(
@@ -221,7 +236,8 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
             }
         }
 
-        val home = homeOf(site, timeout) ?: return Probe(site, null, emptyList())
+        val home = homeOf(site, timeout) { reason -> mark("首页：$reason") }
+            ?: return Probe(site, null, emptyList(), err = err.ifBlank { "首页无响应" })
         val resolved = home.second
         val page = home.first
         if (page.list.isNotEmpty()) {
@@ -234,12 +250,20 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
             )
         }
         val firstClass = page.classes.firstOrNull()
-            ?: return Probe(resolved, null, page.classes, filters = page.filters)
+            ?: return Probe(
+                resolved, null, page.classes,
+                filters = page.filters,
+                err = err.ifBlank { "首页只有分类、没有影片" }
+            )
         val sub = runCatching {
             withTimeoutOrNull(timeout) { cms.category(resolved, firstClass.typeId, 1) }
         }.getOrNull()
         if (sub == null || sub.list.isEmpty()) {
-            return Probe(resolved, null, page.classes, filters = page.filters)
+            return Probe(
+                resolved, null, page.classes,
+                filters = page.filters,
+                err = err.ifBlank { "第一个分类（${firstClass.typeName}）取不到片" }
+            )
         }
         val filled = fillMore(resolved, sub.list, page.classes, perRow, timeout)
         return Probe(
@@ -330,6 +354,22 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
     private fun timeoutFor(site: TvSite): Long =
         if (site.isSpider) SPIDER_TIMEOUT_MS else HTTP_TIMEOUT_MS
 
+    /** 把异常原文压成一句人话：设置页一行字的空间，写不了堆栈。 */
+    private fun readableErr(message: String?, emptyResponse: Boolean): String {
+        val m = message.orEmpty().trim()
+        return when {
+            m.isEmpty() && emptyResponse -> "超时或空响应"
+            m.isEmpty() -> "响应无数据"
+            m.contains("timeout", true) || m.contains("timed out", true) -> "超时"
+            m.startsWith("HTTP ") -> m.take(12)
+            m.contains("Unable to resolve", true) || m.contains("No address", true) -> "DNS 解析失败"
+            m.contains("Certificate", true) || m.contains("SSL", true) || m.contains("Trust", true) -> "证书/TLS 失败"
+            m.contains("Canceled", true) -> "请求被中断"
+            m.contains("Connect", true) || m.contains("connect", true) -> "连接失败"
+            else -> m.take(40)
+        }
+    }
+
     /**
      * 取首页，返回「页面 + 实际用哪个站点」。
      * 两条路依次尝试：
@@ -339,7 +379,11 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
      *     饭太硬那 99 个站里相当一部分是"套壳 CMS"，加固包跑不起来（.so 架构不对）时，
      *     这条兜底是唯一还能出片的路。
      */
-    private suspend fun homeOf(site: TvSite, timeout: Long): Pair<CmsPage, TvSite>? {
+    private suspend fun homeOf(
+        site: TvSite,
+        timeout: Long,
+        onFail: ((String) -> Unit)? = null
+    ): Pair<CmsPage, TvSite>? {
         val attempt = runCatching { withTimeoutOrNull(timeout) { cms.home(site) } }
         val direct = attempt.getOrNull()
         if (direct != null && (direct.list.isNotEmpty() || direct.classes.isNotEmpty())) {
@@ -347,10 +391,9 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
         }
         // 取不到必须留证据：影视墙上少一行，用户只会以为 App 坏了，
         // 而真正原因（DNS/证书/HTTP 码/解析空）只有日志里有。
-        Log.w(
-            TAG,
-            "${site.name} 首页未取到：${attempt.exceptionOrNull()?.message ?: "响应无 class/list"} · ${site.api}"
-        )
+        val reason = attempt.exceptionOrNull()?.message ?: "响应里没有 class/list"
+        onFail?.invoke(readableErr(reason, attempt.exceptionOrNull() == null))
+        Log.w(TAG, "${site.name} 首页未取到：$reason · ${site.api}")
 
         if (site.isSpider) {
             val api = SpiderRuntime.extApi(site.ext)
@@ -375,7 +418,9 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
         val classes: List<VodClass>,
         val elapsed: Long = 0L,
         /** 站点随首页下发的 filters 原文（对象，key=typeId），分类页的筛选条用它。 */
-        val filters: String = ""
+        val filters: String = "",
+        /** 没出片时的原因（只对 row == null 有意义）。 */
+        val err: String = ""
     ) {
         /** 这一站给出的条目里带海报的百分比：排序时用它压住"片多但整页没图"的站。 */
         val picRate: Int

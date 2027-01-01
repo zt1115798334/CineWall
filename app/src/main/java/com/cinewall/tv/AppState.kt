@@ -384,6 +384,9 @@ class AppState(private val context: Context) {
     /** 站点这一轮出过几部片：设置页据此标「上次 N 部」/「上次 0 部」，用户一眼知道该停谁。 */
     fun siteScoreOf(key: String): Int = Store.siteScore(context, key)
 
+    /** 上一轮这站为什么没出片（"超时"/"HTTP 403"/"DNS 解析失败"…）。空串=上一轮出了片或没跑过。 */
+    fun siteErrorOf(key: String): String = Store.siteError(context, key)
+
     /** 一键停用「上次一部片都没出」的站点。换接口之后第一轮还没数据，不会误伤。 */
     fun disableDeadSites() {
         val dead = sites.filter { it.key !in disabledSites && Store.siteScore(context, it.key) == 0 }
@@ -1540,6 +1543,7 @@ class AppState(private val context: Context) {
                         targets,
                         rank = { site -> Store.siteRank(context, site.key) },
                         onStat = { key, count, picRate, ms -> recordSiteStat(key, count, picRate, ms) },
+                        onFail = { key, reason -> runCatching { Store.saveSiteError(context, key, reason) } },
                         filmOnly = filmOnly
                     ) { row, classes ->
                         live[row.site.key] = row.copy(items = row.items.withProxy(imgProxy))
@@ -1588,6 +1592,7 @@ class AppState(private val context: Context) {
                         wallTargets,
                         rank = { site -> Store.siteRank(context, site.key) },
                         onStat = { key, count, picRate, ms -> recordSiteStat(key, count, picRate, ms) },
+                        onFail = { key, reason -> runCatching { Store.saveSiteError(context, key, reason) } },
                         filmOnly = filmOnly
                     ) { row, classes ->
                         live[row.site.key] = row.copy(items = row.items.withProxy(imgProxy))

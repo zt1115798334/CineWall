@@ -496,6 +496,13 @@ object Store {
         sp(context).edit().putInt("site_ok_$key", count).apply()
     }
 
+    /** 上一次这站为什么没出片（"超时" / "HTTP 403" / "DNS 解析失败" / "分类为空"）。 */
+    fun siteError(context: Context, key: String): String = sp(context).getString("site_err_$key", "").orEmpty()
+
+    fun saveSiteError(context: Context, key: String, reason: String) {
+        sp(context).edit().putString("site_err_$key", reason.take(80)).apply()
+    }
+
     /** 上一次这站给出的条目里，带海报的比例（0..100）。 */
     fun sitePicRate(context: Context, key: String): Int = sp(context).getInt("site_pic_$key", -1)
 

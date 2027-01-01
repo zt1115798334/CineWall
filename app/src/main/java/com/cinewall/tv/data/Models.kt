@@ -126,7 +126,13 @@ data class WallBuild(
      * 各站点自带的 `filters` 原始 JSON（key=站点 key）。
      * 配置里没写 filters 的 spider 站，筛选条就靠它——影视仓对这类站点照样有「地区/年份」。
      */
-    val filters: Map<String, String> = emptyMap()
+    val filters: Map<String, String> = emptyMap(),
+    /**
+     * 这一轮没出片的站点 → 失败原因（"超时" / "HTTP 403" / "DNS 解析失败" …）。
+     * 设置页直接显示它：墙上少一行时，用户能自己判断是源站挂了、还是自家网络不通，
+     * 而不是只会说"又没有资源"。
+     */
+    val errs: Map<String, String> = emptyMap()
 )
 
 data class Episode(val name: String, val url: String)
