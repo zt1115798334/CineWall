@@ -49,6 +49,7 @@ import com.cinewall.tv.data.withProxy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -1857,22 +1858,46 @@ class AppState(private val context: Context) {
         scope.launch {
             searchLoading = true
             searchInfo = "正在并发搜索 ${targets.size} 个站点…"
-            // 单站 15 秒、整体也 15 秒：97 个站里只要有一个 60 秒级 spider 站，
-            // 以前整页就一直是「正在并发查询各站点…」，用户以为卡死。到点先拿已有结果。
-            val results = runCatching {
-                withTimeoutOrNull(15_000) {
-                    searchLoader.search(targets, query, timeoutMs = 15_000)
-                } ?: emptyList()
+            // 结果「陆续长出来」，不再等全部站点：spider 站的查询是阻塞的 JS 调用，
+            // 外层的 withTimeout 取消不掉它，以前 97 个站里只要有一个慢站，整页就永远
+            // 停在「正在并发查询各站点…」。现在每站一回来就并进列表，15 秒到点先给结果。
+            val acc = java.util.Collections.synchronizedList(mutableListOf<SourcedVod>())
+            val total = targets.size
+            val counter = java.util.concurrent.atomic.AtomicInteger(0)
+            targets.forEach { target ->
+                scope.launch(Dispatchers.IO) {
+                    val page = runCatching { CmsClient().search(target, query, 1) }.getOrNull()
+                    val list = page?.list?.take(20)?.map { SourcedVod(it, target) }.orEmpty()
+                    if (list.isNotEmpty()) acc.addAll(list)
+                    val done = counter.incrementAndGet()
+                    withContext(Dispatchers.Main.immediate) {
+                        val arranged = searchLoader.arrange(acc.toList(), query)
+                        searchResults = arranged.map { it.copy(vod = it.vod.withProxy(imgProxy)) }
+                        if (done >= total) {
+                            searchInfo = if (arranged.isEmpty()) {
+                                "没有找到「$query」"
+                            } else {
+                                "「$query」命中 ${arranged.size} 条（已跨站去重）"
+                            }
+                            searchLoading = false
+                        } else {
+                            searchInfo = "「$query」已有 ${arranged.size} 条，$done/$total 个站点已回…"
+                        }
+                    }
+                }
             }
-                .onFailure { searchInfo = "搜索失败：${it.message}" }
-                .getOrDefault(emptyList())
-            searchResults = results.map { it.copy(vod = it.vod.withProxy(imgProxy)) }
-            searchInfo = if (results.isEmpty()) {
-                "没有找到「$query」"
-            } else {
-                "「$query」命中 ${results.size} 条（已跨站去重）"
+            // 到点强制收尾：慢站继续在后台跑，结果到了也不会再更新界面（用户已经做了别的操作）
+            delay(15_000)
+            if (searchLoading) {
+                val arranged = searchLoader.arrange(acc.toList(), query)
+                searchResults = arranged.map { it.copy(vod = it.vod.withProxy(imgProxy)) }
+                searchInfo = if (arranged.isEmpty()) {
+                    "「$query」暂时没有结果（${counter.get()}/$total 站点已回，慢站可能还在路上）"
+                } else {
+                    "「$query」命中 ${arranged.size} 条（${counter.get()}/$total 站点已回）"
+                }
+                searchLoading = false
             }
-            searchLoading = false
         }
     }
 

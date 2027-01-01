@@ -33,6 +33,10 @@ class CmsClient {
     private val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
+        // callTimeout 是 OkHttp 层面唯一能硬掐死整次调用的闸：connect/read 只约束单步，
+        // 一个慢慢回包的 spider 站照样能把协程挂在那里，withTimeout 也取消不掉阻塞 IO。
+        // 跨站搜索 97 个站里只要有一个这样的站，界面就永远停在「正在并发查询各站点…」。
+        .callTimeout(18, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         // 盒子的系统 DNS 常常被污染：实测平板把 `api.ukuapi.com` 解到 108.160.166.49、
         // `caiji.dyttzyapi.com` 解到 69.63.181.12，连上去必然 10s 超时（同地址在电脑上一切正常）。

@@ -51,6 +51,10 @@ class SearchLoader(private val cms: CmsClient = CmsClient()) {
      * 以前是「谁先回来谁在前」，慢站的结果永远压在最后，用户以为没搜到——
      * 而最上面那几部往往点进去是空壳。
      */
+    /** 给「渐进式搜索」复用：一堆散着回来的结果也要按同一套规则去重、排序。 */
+    fun arrange(list: List<SourcedVod>, keyword: String): List<SourcedVod> =
+        list.dedupe().rank(keyword)
+
     private fun List<SourcedVod>.rank(keyword: String): List<SourcedVod> {
         val kw = keyword.trim().lowercase()
         return sortedWith(
