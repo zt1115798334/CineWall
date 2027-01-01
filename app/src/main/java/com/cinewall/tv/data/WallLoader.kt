@@ -114,7 +114,20 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
         val out = Channel<Probe>(Channel.UNLIMITED)
         val workers = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+        // 失败原因要**当场落盘**，不能等主循环：首屏够 4 行就收尾 break，
+        // 之后的失败站（尤其是第 3、4 批 spider）根本走不到主循环，
+        // 用户下次打开设置页看到的就是「上次 0 部」+ 一片空白原因。
+        val failMap = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+        fun noteFail(probe: Probe) {
+            if (probe.row != null) return
+            val reason = probe.err.ifBlank { "无片" }
+            failMap[probe.site.key] = reason
+            onFail?.let { cb -> runCatching { cb(probe.site.key, reason) } }
+        }
+
         fun emit(probe: Probe) {
+            noteFail(probe)
             out.trySend(probe)
         }
 
@@ -173,7 +186,7 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
             onStat?.let { stat ->
                 runCatching { stat(probe.site.key, probe.row?.items?.size ?: 0, probe.picRate, probe.elapsed) }
             }
-            if (probe.row == null) onFail?.invoke(probe.site.key, probe.err.ifBlank { "无片" })
+            noteFail(probe)
             probe.row?.let { row -> onRow?.invoke(row, mapOf(probe.site.key to probe.classes)) }
         }
         out.close()
@@ -182,12 +195,12 @@ class WallLoader(private val cms: CmsClient = CmsClient()) {
 
         val classes = LinkedHashMap<String, List<VodClass>>()
         val filters = LinkedHashMap<String, String>()
-        val errs = LinkedHashMap<String, String>()
         results.forEach { probe ->
             if (probe.classes.isNotEmpty()) classes[probe.site.key] = probe.classes
             if (probe.filters.isNotBlank()) filters[probe.site.key] = probe.filters
-            if (probe.row == null) errs[probe.site.key] = probe.err.ifBlank { "无片" }
+            noteFail(probe)
         }
+        val errs = LinkedHashMap<String, String>(failMap)
         val rows = results.mapNotNull { it.row }
         // 没有回音（或被收尾取消）的站：它们的爬虫往往只是慢，不是坏了。
         // 把名单交出去，让调用方稍后在后台单独再跑一轮。

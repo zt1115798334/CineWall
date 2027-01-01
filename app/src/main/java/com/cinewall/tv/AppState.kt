@@ -1562,6 +1562,8 @@ class AppState(private val context: Context) {
                         withContext(Dispatchers.IO) { WallCache.save(context, wallSources) }
                         status = "${rows.sumOf { row -> row.items.size }} 部片 · ${wallSources.size} 源" +
                             (if (built.noGood > 0) " · ${built.noGood}/${built.probed} 无响应" else "") +
+                            // 光说「无响应」等于让用户自己去猜：具体哪站、为什么，写进设置页的站点行
+                            (if (built.errs.isNotEmpty()) " · ${built.errs.size} 站失败（原因见设置页）" else "") +
                             proxyNote()
                         catchUpWall(built.failed)
                     }
@@ -1610,7 +1612,9 @@ class AppState(private val context: Context) {
                         rows = publishWall(live.values.toList())
                         wallSources = rows
                         withContext(Dispatchers.IO) { WallCache.save(context, wallSources) }
-                        status = "${rows.sumOf { row -> row.items.size }} 部片 · ${wallSources.size} 源 · 已刷新" + proxyNote()
+                        status = "${rows.sumOf { row -> row.items.size }} 部片 · ${wallSources.size} 源 · 已刷新" +
+                            (if (refreshed.errs.isNotEmpty()) " · ${refreshed.errs.size} 站失败（原因见设置页）" else "") +
+                            proxyNote()
                         catchUpWall(refreshed.failed)
                     } else {
                         status = "${rows.sumOf { row -> row.items.size }} 部片 · ${wallSources.size} 源" +
