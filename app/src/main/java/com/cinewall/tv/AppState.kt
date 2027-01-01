@@ -800,6 +800,33 @@ class AppState(private val context: Context) {
     }
 
     /**
+     * 把一条「非 http」的播放地址换成真能播的地址：先问 spider（花卷/多多这类站的
+     * `vod_play_url` 是私有协议），再交给 [Resolver]（网盘指令 → 网盘 → 解析接口）。
+     * 与 [PlayerActivity] 里起播前的处理保持同一顺序，免得两处行为不一致。
+     */
+    private suspend fun resolvePlayableUrl(site: TvSite, lineName: String, raw: String): String? {
+        if (raw.startsWith("http")) return raw
+        var target = raw
+        val header = site.header
+        if (site.spiderApi.isNotBlank()) {
+            runCatching {
+                SpiderRuntime.playerContent(site, lineName, raw)
+            }.getOrNull()?.let { pc ->
+                val obj = pc.trimStart().takeIf { it.startsWith("{") }
+                    ?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
+                obj?.optString("url")?.takeIf { it.startsWith("http") }?.let { target = it }
+            }
+        }
+        val r = runCatching {
+            Resolver.resolve(
+                target, header, parses, context,
+                builtinFallback = Store.builtinParse(context)
+            )
+        }.getOrNull() ?: return null
+        return r.url.takeIf { r.ok && it.startsWith("http") }
+    }
+
+    /**
      * 长按源行「试看 10 秒」：不写历史、不改断点，播完自动退回，方便一个源一个源地比画质。
      *
      * 影视仓里是长按菜单里的「试播」，手机上没有那么好的长按菜单，
@@ -811,16 +838,33 @@ class AppState(private val context: Context) {
             val d = detailCache[key] ?: runCatching { cms.detail(item.site, item.vod.id) }.getOrNull()
             if (d != null) detailCache[key] = d
             val vod = (if (d != null) richerVod(item.vod, d) else item.vod).withProxy(imgProxy)
-            // 试看要的是「能直接起播的地址」，所以挑第一条带 http 地址的集，
-            // 不是闭眼取第一条线路的第一集：网盘/spider 源的第一条常常只有分享链接。
-            val pick = PlayParser.lines(vod, item.site.api)
+            // 试看要的是「能直接起播的地址」。两种来源：
+            //  ① vod_play_url 本身就是 http 直链（普通 http 站）；
+            //  ② 网盘指令 / spider 私有协议 —— 得走一遍 spider.playerContent + Resolver 才出地址。
+            // 以前只认 ①，于是饭太硬里大量网盘/花卷源点「试看」只会退回详情，看着像没做。
+            val all = PlayParser.lines(vod, item.site.api)
                 .asSequence()
                 .flatMap { l -> l.episodes.asSequence().map { l to it } }
-                .firstOrNull { (_, e) -> e.url.startsWith("http") }
+                .toList()
+            var pick = all.firstOrNull { (_, e) -> e.url.startsWith("http") }
+            var note = ""
+            if (pick == null) {
+                pick = all.firstOrNull { (_, e) -> e.url.isNotBlank() }
+                if (pick != null) {
+                    status = "正在解析「${pick.first.name}」的播放地址，稍等…"
+                    val real = resolvePlayableUrl(item.site, pick.first.name, pick.second.url)
+                    if (real != null) {
+                        pick = pick.first to pick.second.copy(url = real)
+                        note = "（已解析）"
+                    } else {
+                        pick = null
+                    }
+                }
+            }
             val line = pick?.first
             val ep = pick?.second
-            if (line == null || ep == null || ep.url.isBlank()) {
-                status = "「${item.site.name}」暂时解析不出地址，已为你打开详情继续解析"
+            if (line == null || ep == null || !ep.url.startsWith("http")) {
+                status = "「${item.site.name}」这条源解析不出可直接播的地址，已为你打开详情"
                 chooseSource(item)
                 return@launch
             }
@@ -1586,7 +1630,7 @@ class AppState(private val context: Context) {
             detailAltNote = if (detailAlts.isEmpty()) {
                 "全部站点都没有这部片的可播线路"
             } else {
-                "在 ${detailAlts.size} 个站点找到可播的源，点一下直接换"
+                "在 ${detailAlts.size} 个站点找到可播的源，点一下就播"
             }
             // spider 站给的详情常常只有片名、简介是空的；顺手用真拿到货的那个源补全
             val r = richer

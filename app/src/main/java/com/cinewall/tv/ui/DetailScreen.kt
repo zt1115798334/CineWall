@@ -332,23 +332,32 @@ fun DetailScreen(state: AppState) {
                 }
                 if (alts.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
-                    // 主出口：不用先挑再点播放，一步换到能播的源并起播
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // 主出口：不用先挑再点播放，一步换到能播的源并起播。
+                    // 按钮旁边直接摆「会切成谁」的小卡（海报 + 站名 + 线路数），
+                    // 否则用户只知道按下去会播，不知道播的是哪个源、哪条线。
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         PlayButton(text = "⚡ 自动换源播放", modifier = Modifier.focusRequester(primaryFocus)) {
                             state.autoPlayAlt()
                         }
-                        Text(
-                            text = "选「${alts.first().site.name}」",
-                            color = TextDim,
-                            fontSize = 12.sp
-                        )
+                        MiniAltCard(alts.first())
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "其它可播源 · 点一下直接播",
+                        color = TextDim,
+                        fontSize = 11.sp
+                    )
+                    Spacer(Modifier.height(6.dp))
                     LazyRow(
                         contentPadding = PaddingValues(vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(alts) { item -> AltSourceCard(item) { state.switchDetailSite(item) } }
+                        items(alts) { item ->
+                            AltSourceCard(item) { state.autoPlayAlt(item) }
+                        }
                     }
                 }
             } else {
@@ -496,6 +505,72 @@ private fun EpisodeChip(text: String, modifier: Modifier = Modifier, onClick: ()
  * 用户提过「详情界面里也要有片源的图片」—— 影视仓的换源区就是带缩略图的，
  * 光给一行站名用户分不清哪个源画质好、有没有货。
  */
+/**
+ * 「将切到」的小卡：一张缩略海报 + 站名 + 线路数。
+ *
+ * 自动换源播放最容易让用户不放心的一点是「它自己挑了一个源」。
+ * 把被选中的那个源先摆出来，按下去播的就是这张卡上的站，不用猜。
+ */
+@Composable
+private fun MiniAltCard(item: com.cinewall.tv.data.SourcedVod) {
+    val shot = item.vod.pic.ifBlank { item.vod.backdrop }
+    val lineCount = remember(item.vod.id, item.site.key) {
+        PlayParser.lines(item.vod, item.site.api).size
+    }
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xB314141A))
+            .border(1.dp, Gold.copy(alpha = 0.42f), RoundedCornerShape(12.dp))
+            .padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .width(44.dp)
+                .height(66.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .background(Color(0xFF202028)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (shot.isNotBlank()) {
+                AsyncImage(
+                    model = shot,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Text(
+                    item.site.name.trim().take(1).ifBlank { "源" },
+                    color = Color(0x66FFFFFF),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column {
+            Text("将切到", color = TextDim, fontSize = 10.sp)
+            Text(
+                item.site.name,
+                color = TextMain,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 220.dp)
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                if (lineCount > 0) "$lineCount 条线路 · 可播" else "可播",
+                color = Gold,
+                fontSize = 11.sp
+            )
+        }
+    }
+}
+
 @Composable
 private fun AltSourceCard(item: com.cinewall.tv.data.SourcedVod, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
@@ -560,7 +635,7 @@ private fun AltSourceCard(item: com.cinewall.tv.data.SourcedVod, onClick: () -> 
             PlayParser.lines(item.vod, item.site.api)
         }
         Text(
-            text = if (lines.isNotEmpty()) "${lines.size} 条线路 · 可播" else "可播",
+            text = if (lines.isNotEmpty()) "${lines.size} 条线路 · 点即播" else "点即播",
             color = Gold,
             fontSize = 11.sp,
             maxLines = 1

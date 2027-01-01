@@ -106,7 +106,9 @@ import com.cinewall.tv.ui.DanmakuLayer
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -181,6 +183,12 @@ class PlayerActivity : ComponentActivity() {
     private var rescueCount = 0
     /** 已经自动试过的线路下标：换线路时跳过它们，别在同一条死线路上来回撞。 */
     private val triedLines = mutableSetOf<Int>()
+    /**
+     * 解析看门狗。反爬源里 spider 的阻塞 HTTP 请求不响应协程取消，
+     * 一旦卡住界面就永远停在「正在解析播放地址…」（真机实测过：秒数一直不涨，返回键才能脱身）。
+     * 这里 25 秒后无条件把界面从「解析中」拽回错误卡，给出换线路/换源/返回三个出口。
+     */
+    private var watchJob: Job? = null
     /** 上一次自动救火的原因，写在 HUD 上让用户看得见「它替我做了什么」。 */
     private val rescueNote = mutableStateOf("")
     private var bufferingSince = 0L
@@ -382,6 +390,15 @@ class PlayerActivity : ComponentActivity() {
         resolving.value = true
         errorText.value = null
         trailText.value = ""
+        watchJob?.cancel()
+        watchJob = lifecycleScope.launch {
+            delay(25_000)
+            if (!resolving.value) return@launch
+            resolving.value = false
+            errorText.value = "解析超时：这个源 25 秒没给出可播地址"
+            Log.i(TAG, "resolve watchdog fired line=${line?.name} url=${episode.url.take(48)}")
+            recoverResolveFailure(session, "解析超时")
+        }
         lifecycleScope.launch {
             var target = episode.url
             var spiderNote = ""
@@ -391,7 +408,9 @@ class PlayerActivity : ComponentActivity() {
             //    只有 spider.playerContent 才能把它换成真地址（影视仓同样是这一步在前）。
             if (site != null && site.spiderApi.isNotBlank()) {
                 val pc = runCatching {
-                    SpiderRuntime.playerContent(site.toSite(), line?.name.orEmpty(), episode.url)
+                    withTimeoutOrNull(12_000) {
+                        SpiderRuntime.playerContent(site.toSite(), line?.name.orEmpty(), episode.url)
+                    }
                 }.getOrNull()
                 val obj = pc?.takeIf { it.trimStart().startsWith("{") }
                     ?.let { runCatching { JSONObject(it) }.getOrNull() }
@@ -420,6 +439,7 @@ class PlayerActivity : ComponentActivity() {
                 target, header, parses, this@PlayerActivity,
                 builtinFallback = Store.builtinParse(this@PlayerActivity)
             )
+            watchJob?.cancel()
             resolving.value = false
             trailText.value = (listOfNotNull(spiderNote.takeIf { it.isNotBlank() }) + result.trail.takeLast(3))
                 .joinToString(" ｜ ")
@@ -459,6 +479,7 @@ class PlayerActivity : ComponentActivity() {
 
     private fun playStream(url: String, header: Map<String, String>, startMs: Long) {
         val exo = player ?: return
+        watchJob?.cancel()
         streamHeader = header
         lastStreamCode = 0
         // UA 走设置页（FongMi 的「User-Agent」项）：部分采集源会按 UA 拦流/降清晰度
