@@ -433,6 +433,39 @@ fun DetailScreen(state: AppState) {
                 }
             }
 
+            // ------------------------------------------------------- 我的网盘（AList）
+            // 站里的线路再多也有全废的时候，自己挂在 AList 上的片库是最后一道保险。
+            // 以前只能在播放页「全部失败」之后被动兜底，这里给一个主动入口。
+            if (state.alistReady()) {
+                Spacer(Modifier.height(16.dp))
+                LaunchedEffect(vod.id) { state.clearAlistHits(vod.name) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("我的网盘", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        if (state.alistSearching) "正在搜…" else "在 AList 片库里找这部片 ›",
+                        color = Gold,
+                        fontSize = 12.sp,
+                        modifier = Modifier.clickable { state.searchAlist(vod.name) }
+                    )
+                }
+                if (state.alistNote.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(state.alistNote, color = TextDim, fontSize = 11.sp)
+                }
+                if (state.alistHits.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(state.alistHits) { hit ->
+                            AlistFileChip(hit.name) { state.playAlistFile(hit) }
+                        }
+                    }
+                }
+            }
+
             // ------------------------------------------------------------ 相关推荐
             // 看完一部能接着点，不必回墙上翻。先给「墙上同类型」的本地候选，
             // 该站分类页回来后再替换成更好的那一版（文案会说明来源）。
@@ -675,5 +708,29 @@ private fun AltSourceCard(item: com.cinewall.tv.data.SourcedVod, onClick: () -> 
             fontSize = 11.sp,
             maxLines = 1
         )
+    }
+}
+
+/** 网盘里的一个文件：名字太长，中段省略但保留扩展名与季集号。 */
+@Composable
+private fun AlistFileChip(name: String, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .widthIn(max = 300.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(CardBg)
+            .border(1.dp, TextDim.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Text(
+            name,
+            color = TextMain,
+            fontSize = 12.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(4.dp))
+        Text("点此播放", color = Gold, fontSize = 11.sp)
     }
 }

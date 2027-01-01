@@ -12,6 +12,8 @@ import com.cinewall.tv.data.ConfigCandidate
 import com.cinewall.tv.data.ConfigCache
 import com.cinewall.tv.data.ConfigProfile
 import com.cinewall.tv.data.ConfigLoader
+import com.cinewall.tv.data.DriveClient
+import com.cinewall.tv.data.DriveEntry
 import com.cinewall.tv.data.SpiderRuntime
 import com.cinewall.tv.data.SpiderSource
 import com.cinewall.tv.data.Episode
@@ -560,6 +562,89 @@ class AppState(private val context: Context) {
         Store.saveQuarkCookie(context, quarkCookie)
         Store.saveBaiduBduss(context, baiduBduss)
         Store.saveAlistUrl(context, alistUrl)
+    }
+
+    // ------------------------------------------------------------ 我的网盘（AList）
+
+    /** 「我的网盘」搜到的文件：详情页直接挑一个播，不用等所有源都失败。 */
+    var alistHits by mutableStateOf<List<DriveEntry>>(emptyList())
+        private set
+    var alistSearching by mutableStateOf(false)
+        private set
+    var alistNote by mutableStateOf("")
+        private set
+    /** 搜的是哪部片：换片时自动清空，免得上一部的结果挂在下一部详情页上。 */
+    private var alistKeyword by mutableStateOf("")
+
+    /** 只填地址也算可用：不少自建 AList / 公开站开了访客访问，token 可以留空。 */
+    fun alistReady(): Boolean = Store.alistUrl(context).isNotBlank()
+
+    /** 清掉上一次的搜索结果（进新片详情时调）。 */
+    fun clearAlistHits(keyword: String) {
+        if (keyword == alistKeyword) return
+        alistKeyword = keyword
+        alistHits = emptyList()
+        alistNote = ""
+    }
+
+    fun searchAlist(keyword: String) {
+        val base = Store.alistUrl(context).trim().trimEnd('/')
+        val token = Store.alistToken(context).trim()
+        if (base.isBlank()) {
+            alistNote = "先在「设置 → 网盘」里填 AList 地址"
+            return
+        }
+        val word = keyword.trim().ifBlank { return }
+        alistKeyword = word
+        alistSearching = true
+        alistNote = "正在网盘里搜「$word」…"
+        scope.launch {
+            runCatching { DriveClient().alistSearch(base, token, word) }
+                .onSuccess { list ->
+                    alistHits = list.entries.filter { !it.dir && it.isVideo }
+                    alistNote = if (alistHits.isEmpty()) {
+                        list.note.ifBlank { "网盘里没搜到「$word」" }
+                    } else {
+                        "网盘里找到 ${alistHits.size} 个文件 · 点一个就播"
+                    }
+                }
+                .onFailure { alistNote = "网盘搜索失败：${it.message}" }
+            alistSearching = false
+        }
+    }
+
+    fun playAlistFile(entry: DriveEntry) {
+        val base = Store.alistUrl(context).trim().trimEnd('/')
+        val token = Store.alistToken(context).trim()
+        if (base.isBlank()) {
+            alistNote = "先在「设置 → 网盘」里填 AList 地址"
+            return
+        }
+        alistNote = "正在取「${entry.name}」的播放地址…"
+        scope.launch {
+            runCatching { DriveClient().alistLink(base, token, entry.path) }
+                .onSuccess { link ->
+                    if (!link.startsWith("http")) {
+                        alistNote = "网盘没给出可用地址"
+                        return@onSuccess
+                    }
+                    alistNote = ""
+                    launchPlayer(
+                        link,
+                        entry.name.substringBeforeLast('.').ifBlank { entry.name },
+                        HistoryEntry(
+                            site = StoredSite(key = "alist", name = "我的网盘", api = "", type = 4),
+                            vodId = entry.path,
+                            name = entry.name,
+                            episodeName = "",
+                            episodeUrl = link,
+                            updatedAt = System.currentTimeMillis()
+                        ),
+                        null
+                    )
+                }
+                .onFailure { alistNote = "取播放地址失败：${it.message}" }
+        }
     }
 
     /** 排障三行：设备 ABI、已落盘的包、诊断文件路径（每条都是用户能直接看/转发的硬信息）。 */
