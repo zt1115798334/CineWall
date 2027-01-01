@@ -1471,7 +1471,7 @@ class PlayerActivity : ComponentActivity() {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         // 花卷/多多/剧透这些源的线路是网盘指令，没登录态永远换不出直链；
                         // 出口直接摆在报错页上，省得用户自己翻设置。
-                        if (!quarkReady.value) {
+                        if (!quarkReady.value && session != null) {
                             OutlinedButton(onClick = {
                                 runCatching {
                                     startActivity(android.content.Intent(this@PlayerActivity, NetdiskLoginActivity::class.java))
@@ -1616,7 +1616,12 @@ class PlayerActivity : ComponentActivity() {
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(clock(posMs.longValue), color = Color.White, fontSize = 12.sp)
-                Text(" / ${clock(durMs.longValue)}", color = Color(0x99FFFFFF), fontSize = 12.sp)
+                // 直播/未知时长没有「总长」，摆个 00:00 只会让人以为片子坏了
+                if (durMs.longValue > 0) {
+                    Text(" / ${clock(durMs.longValue)}", color = Color(0x99FFFFFF), fontSize = 12.sp)
+                } else {
+                    Text("　直播", color = Color(0x99FFFFFF), fontSize = 12.sp)
+                }
                 Spacer(Modifier.weight(1f))
                 if (trailText.value.isNotBlank()) {
                     Text(trailText.value, color = Color(0xAA9FB08A), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1624,17 +1629,24 @@ class PlayerActivity : ComponentActivity() {
             }
             Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PlayerChip("上一集") {
-                    if (episodeIndexState.intValue > 0) openEpisode(lineIndexState.intValue, episodeIndexState.intValue - 1)
-                    else errorText.value = "已经是第一集"
+                // 直播和单文件片没有「集」：摆一排 上一集/下一集/选集 1/0 纯属骗人
+                val episodeTotal = session?.lines?.getOrNull(lineIndexState.intValue)?.episodes?.size ?: 0
+                val hasEpisodes = episodeTotal > 1
+                if (hasEpisodes) {
+                    PlayerChip("上一集") {
+                        if (episodeIndexState.intValue > 0) openEpisode(lineIndexState.intValue, episodeIndexState.intValue - 1)
+                        else errorText.value = "已经是第一集"
+                    }
                 }
                 PlayerChip(if (playing.value) "暂停" else "播放") {
                     val exo = player ?: return@PlayerChip
                     if (exo.isPlaying) exo.pause() else exo.play()
                 }
-                PlayerChip("下一集") { autoNext() }
-                PlayerChip("选集 ${episodeIndexState.intValue + 1}/${session?.lines?.getOrNull(lineIndexState.intValue)?.episodes?.size ?: 0}") {
-                    sheet.value = "选集"
+                if (hasEpisodes) {
+                    PlayerChip("下一集") { autoNext() }
+                    PlayerChip("选集 ${episodeIndexState.intValue + 1}/$episodeTotal") {
+                        sheet.value = "选集"
+                    }
                 }
                 PlayerChip("倍速 ×${trimSpeed(speedState.floatValue)}") { sheet.value = "倍速" }
                 PlayerChip("比例 ${scaleName(scaleState.intValue)}") {
