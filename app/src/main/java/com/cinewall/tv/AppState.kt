@@ -134,6 +134,10 @@ val Screen.tag: String
  */
 class AppState(private val context: Context) {
 
+    /** 给 UI 层用（Toast 之类的轻提示需要它）。 */
+    val ctx: Context get() = context
+
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val cms = CmsClient()
     private val configLoader = ConfigLoader(cms)

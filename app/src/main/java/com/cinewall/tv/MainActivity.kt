@@ -1,6 +1,7 @@
 package com.cinewall.tv
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -38,7 +39,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             CineWallTheme(forceCompact = state.forceCompact, imageScale = state.imageScale()) {
                 when (state.screen) {
-                    Screen.Wall -> WallScreen(state)
+                    Screen.Wall -> {
+                        WallScreenWithDoubleBack(state) { finish() }
+                    }
                     Screen.Config -> ConfigScreen(state)
                     Screen.Detail -> DetailScreen(state)
                     Screen.Sources -> SourcesScreen(state)
@@ -89,4 +92,25 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_CONFIG = "config"
         const val EXTRA_SERVER = "server"
     }
+}
+
+/**
+ * 首页壳：返回键改成「两秒内按两次才退出」，避免手掌一滑就把 App 关掉。
+ * 第一次只提示，第二次真的走人——和国内主播放器的习惯一致。
+ */
+@androidx.compose.runtime.Composable
+private fun WallScreenWithDoubleBack(state: AppState, onExit: () -> Unit) {
+    val lastBack = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(0L) }
+    BackHandler {
+        val now = System.currentTimeMillis()
+        if (now - lastBack.value > 2000L) {
+            lastBack.value = now
+            android.widget.Toast
+                .makeText(state.ctx, "再按一次返回退出 CineWall", android.widget.Toast.LENGTH_SHORT)
+                .show()
+        } else {
+            onExit()
+        }
+    }
+    WallScreen(state)
 }

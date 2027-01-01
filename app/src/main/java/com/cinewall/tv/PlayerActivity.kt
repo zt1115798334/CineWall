@@ -13,6 +13,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -97,6 +99,8 @@ import com.cinewall.tv.data.SessionSource
 import com.cinewall.tv.data.SpiderRuntime
 import com.cinewall.tv.data.SubtitleTrans
 import com.cinewall.tv.ui.DanmakuLayer
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -180,6 +184,8 @@ class PlayerActivity : ComponentActivity() {
     /** 遥控左右/上下键、双击屏幕时的即时反馈（1.6 秒自动消失）。 */
     private val gestureHint = mutableStateOf("")
     private var hintJob: Job? = null
+    /** 拖动预览的进度（0~1），-1 = 没在拖；用来在底部画一根预览进度条。 */
+    private val dragPreview = mutableFloatStateOf(-1f)
     private val audio by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     private var rescuing = false
     private val scaleState = mutableIntStateOf(0)
@@ -968,6 +974,12 @@ class PlayerActivity : ComponentActivity() {
         flashHint("音量 ${current * 100 / max}%")
     }
 
+    /** 拖动过程中持续显示提示，不自动消失（松手后才交给 flashHint 收尾）。 */
+    private fun holdHint(text: String) {
+        hintJob?.cancel()
+        gestureHint.value = text
+    }
+
     private fun flashHint(text: String) {
         gestureHint.value = text
         hintJob?.cancel()
@@ -1117,10 +1129,87 @@ class PlayerActivity : ComponentActivity() {
             }
 
             // 空白区手势（影视仓同样的交互：5 秒无操作自动收起控制层）
-            // 单击 = 显隐控制层；双击左/右 1/3 = ±10 秒；双击中间 = 播放/暂停。
+            // 单击 = 显隐控制层；双击左/右 1/3 = ±10 秒；双击中间 = 播放/暂停；
+            // 拖动 = 横向快进快退（全屏宽 120 秒）、右半屏上下滑音量、左半屏上下滑亮度。
+            // 平板/手机没有遥控器，「拖一下就能调」比翻「更多」菜单里的音量条快得多。
             Box(
                 Modifier
                     .fillMaxSize()
+                    .pointerInput(Unit) {
+                        var axis = 0                 // 0 未定 1 横向进度 2 音量 3 亮度
+                        var accX = 0f
+                        var accY = 0f
+                        var basePos = 0L
+                        var target = 0L
+                        var baseVol = 0
+                        var maxVol = 1
+                        var baseBright = 0.6f
+                        val density = this.density
+                        val slop = 14f * density
+                        detectDragGestures(
+                            onDragStart = { off ->
+                                axis = 0; accX = 0f; accY = 0f
+                                basePos = player?.currentPosition ?: 0L
+                                target = basePos
+                                maxVol = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                baseVol = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                baseBright = window.attributes.screenBrightness.let { if (it < 0f) 0.6f else it }
+                                dragPreview.floatValue = -1f
+                                lastInteract = System.currentTimeMillis()
+                            },
+                            onDrag = { change, amount ->
+                                change.consume()
+                                accX += amount.x
+                                accY += amount.y
+                                if (axis == 0) {
+                                    if (abs(accX) > slop || abs(accY) > slop) {
+                                        axis = if (abs(accX) >= abs(accY)) 1
+                                        else if (change.position.x > size.width / 2f) 2 else 3
+                                    }
+                                }
+                                val h = size.height.toFloat().coerceAtLeast(1f)
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                when (axis) {
+                                    1 -> {
+                                        val dur = (player?.duration ?: 0L).let { if (it > 0L) it else 0L }
+                                        val deltaMs = (accX / w * 120_000f).toLong()
+                                        target = (basePos + deltaMs).coerceIn(0L, if (dur > 0L) dur else Long.MAX_VALUE)
+                                        if (dur > 0L) dragPreview.floatValue = target.toFloat() / dur
+                                        val diff = (target - basePos) / 1000
+                                        holdHint(
+                                            (if (diff >= 0) "快进 " else "快退 ") + abs(diff) + " 秒 · " + clock(target)
+                                        )
+                                    }
+                                    2 -> {
+                                        val v = (baseVol - accY / h * maxVol * 1.6f).roundToInt().coerceIn(0, maxVol)
+                                        audio.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0)
+                                        holdHint("音量 " + (v * 100 / maxVol) + "%")
+                                    }
+                                    3 -> {
+                                        val b = (baseBright - accY / h * 1.2f).coerceIn(0.06f, 1f)
+                                        val lp = window.attributes
+                                        lp.screenBrightness = b
+                                        window.attributes = lp
+                                        holdHint("亮度 " + (b * 100).roundToInt() + "%")
+                                    }
+                                }
+                            },
+                            onDragEnd = {
+                                if (axis == 1 && target != basePos) {
+                                    player?.seekTo(target)
+                                    posMs.longValue = target
+                                }
+                                dragPreview.floatValue = -1f
+                                if (gestureHint.value.isNotBlank()) flashHint(gestureHint.value)
+                                axis = 0
+                            },
+                            onDragCancel = {
+                                dragPreview.floatValue = -1f
+                                gestureHint.value = ""
+                                axis = 0
+                            }
+                        )
+                    }
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onTap = {
@@ -1149,6 +1238,25 @@ class PlayerActivity : ComponentActivity() {
                     TopBar(session)
                     Spacer(Modifier.weight(1f))
                     BottomBar(session)
+                }
+            }
+
+            // 拖动进度时底部给一根预览进度条：光看文字不知道拖到哪
+            val previewF = dragPreview.floatValue
+            if (previewF >= 0f) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .background(Color(0x33FFFFFF))
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(previewF.coerceIn(0f, 1f))
+                            .fillMaxHeight()
+                            .background(Color(0xFFF3C767))
+                    )
                 }
             }
 
@@ -1383,39 +1491,85 @@ class PlayerActivity : ComponentActivity() {
     }
 
     @Composable
+    /**
+     * 选集：长剧按段切（每 120 集一段，290 集那种剧直接四段，翻页一次就到），
+     * 默认停在「当前正在看的那一段」，切段按钮在顶部。
+     *
+     * 原来一屏 4 个 × 全长滚动：饭太硬里 290 集的剧要把弹层划七十多下才能看到中间集，
+     * 影视仓那种做法就是分段 + 高亮当前集。
+     */
     private fun EpisodeSheet(session: PlayerSession?) {
         val episodes = session?.lines?.getOrNull(lineIndexState.intValue)?.episodes.orEmpty()
-        SheetShell("选集 · ${session?.lines?.getOrNull(lineIndexState.intValue)?.name.orEmpty()}（${episodes.size}）") {
-            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
-                episodes.indices.chunked(4).forEach { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        row.forEach { index ->
-                            val selected = index == episodeIndexState.intValue
+        val size = episodes.size
+        val perPage = 120
+        val pages = if (size > perPage) (size + perPage - 1) / perPage else 1
+        val currentPage = if (size > 0) (episodeIndexState.intValue.coerceAtLeast(0) / perPage) else 0
+        val page = remember(size) { mutableIntStateOf(currentPage.coerceIn(0, pages - 1)) }
+        SheetShell("选集 · ${session?.lines?.getOrNull(lineIndexState.intValue)?.name.orEmpty()}（$size）") {
+            Column {
+                if (pages > 1) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        repeat(pages) { i ->
+                            val from = i * perPage + 1
+                            val to = minOf(size, (i + 1) * perPage)
+                            val on = page.intValue == i
                             Box(
                                 Modifier
-                                    .weight(1f)
-                                    .padding(vertical = 3.dp)
                                     .background(
-                                        if (selected) Color(0xFFF3C767) else Color(0xFF232323),
-                                        RoundedCornerShape(8.dp)
+                                        if (on) Color(0xFFF3C767) else Color(0xFF232323),
+                                        RoundedCornerShape(7.dp)
                                     )
-                                    .clickable {
-                                        sheet.value = null
-                                        openEpisode(lineIndexState.intValue, index, 0L)
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                                    .clickable { page.intValue = i }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
                                 Text(
-                                    episodes[index].name.ifBlank { "第${index + 1}集" },
-                                    color = if (selected) Color(0xFF17130E) else Color(0xFFEAEAEA),
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    "$from-$to",
+                                    color = if (on) Color(0xFF17130E) else Color(0xFFCFCFCF),
+                                    fontSize = 12.sp
                                 )
                             }
                         }
-                        // 末行不足 4 个时补齐，避免按钮被拉宽
-                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState())) {
+                    val from = page.intValue * perPage
+                    val to = minOf(size, from + perPage)
+                    (from until to).toList().chunked(4).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            row.forEach { index ->
+                                val selected = index == episodeIndexState.intValue
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .padding(vertical = 3.dp)
+                                        .background(
+                                            if (selected) Color(0xFFF3C767) else Color(0xFF232323),
+                                            RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable {
+                                            sheet.value = null
+                                            openEpisode(lineIndexState.intValue, index, 0L)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        episodes[index].name.ifBlank { "第${index + 1}集" },
+                                        color = if (selected) Color(0xFF17130E) else Color(0xFFEAEAEA),
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            // 末行不足 4 个时补齐，避免按钮被拉宽
+                            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
                     }
                 }
             }
