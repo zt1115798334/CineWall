@@ -177,6 +177,10 @@ class PlayerActivity : ComponentActivity() {
     private val subNote = mutableStateOf("")
     private var subJob: Job? = null
 
+    /** 夸克有没有登录过：错误卡据此决定要不要摆「登录夸克」这个出口。 */
+    private val quarkReady = mutableStateOf(false)
+    /** 打开播放器那一刻的 Cookie 快照：从登录页回来时和它比，变了就说明刚登录成功。 */
+    private var cookieAtOpen = ""
     /** 起播失败自动降级：默认开。三级顺序 = 重试当前线路 → 换下一条线路 → 换下一个源。 */
     private val autoFallback = mutableStateOf(true)
     /** 这一集已经自动救过几次：到 3 次就停手，避免在坏源之间无限打转。 */
@@ -243,6 +247,8 @@ class PlayerActivity : ComponentActivity() {
         danApi = Store.danmakuApi(this)
         danFile = Store.danmakuFile(this)
         autoFallback.value = Store.autoFallback(this)
+        cookieAtOpen = Store.quarkCookie(this)
+        quarkReady.value = cookieAtOpen.isNotBlank()
 
         previewLeft.intValue = intent.getIntExtra(EXTRA_PREVIEW, 0)
         if (previewLeft.intValue > 0) {
@@ -1115,6 +1121,24 @@ class PlayerActivity : ComponentActivity() {
         entry = base.copy(positionMs = position, durationMs = duration)
     }
 
+    /**
+     * 从「登录夸克」回来：Cookie 变了就把当前这集重新解析一遍。
+     * 以前用户必须在错误卡上按返回、回详情页、再点一次播放，等于登录完还得自己找回现场。
+     */
+    override fun onResume() {
+        super.onResume()
+        val now = Store.quarkCookie(this)
+        val changed = now != cookieAtOpen
+        cookieAtOpen = now
+        quarkReady.value = now.isNotBlank()
+        if (changed && now.isNotBlank() && sessionState.value != null && errorText.value != null) {
+            triedLines.clear()
+            rescueCount = 0
+            flashHint("夸克已登录，正在重新解析这条线路")
+            openEpisode(lineIndexState.intValue, episodeIndexState.intValue, 0L)
+        }
+    }
+
     override fun onPause() {
         persistProgress()
         // 长按 2 倍速时被切走（来电/返回），必须还原，否则回来还是 2 倍速
@@ -1392,6 +1416,17 @@ class PlayerActivity : ComponentActivity() {
                     }
                     Spacer(Modifier.height(12.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // 花卷/多多/剧透这些源的线路是网盘指令，没登录态永远换不出直链；
+                        // 出口直接摆在报错页上，省得用户自己翻设置。
+                        if (!quarkReady.value) {
+                            OutlinedButton(onClick = {
+                                runCatching {
+                                    startActivity(android.content.Intent(this@PlayerActivity, NetdiskLoginActivity::class.java))
+                                }
+                            }) {
+                                Text("登录夸克", color = Color(0xFFF3C767), fontSize = 13.sp)
+                            }
+                        }
                         OutlinedButton(onClick = { openEpisode(lineIndexState.intValue, episodeIndexState.intValue, posMs.longValue) }) {
                             Text("重试", color = Color.White, fontSize = 13.sp)
                         }

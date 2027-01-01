@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,6 +61,7 @@ import coil.compose.AsyncImage
 import com.cinewall.tv.AppState
 import com.cinewall.tv.Screen
 import com.cinewall.tv.data.PlayParser
+import com.cinewall.tv.data.Store
 
 /**
  * 沉浸式详情页。
@@ -361,6 +363,39 @@ fun DetailScreen(state: AppState) {
                     }
                 }
             } else {
+                // 饭太硬上花卷/多多/剧透这些站，线路上挂的是网盘指令（qsvip-/xfy-），
+                // 只有登录夸克才换得出直链。以前这里一句提示都没有，用户只会看到播放一直转圈。
+                val ctx = LocalContext.current
+                val needQuark = remember(vod.id, lines.size, selectedLine.name) {
+                    selectedLine.episodes.isNotEmpty() &&
+                        selectedLine.episodes.none { PlayParser.looksPlayable(it.url) } &&
+                        Store.quarkCookie(ctx).isBlank()
+                }
+                if (needQuark) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    ) {
+                        Text(
+                            "这条线路是网盘指令，要先登录夸克才能换出播放地址",
+                            color = Color(0xFFE0C070),
+                            fontSize = 12.sp
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            "去登录 ›",
+                            color = Gold,
+                            fontSize = 12.sp,
+                            modifier = Modifier.clickable {
+                                runCatching {
+                                    ctx.startActivity(
+                                        android.content.Intent(ctx, com.cinewall.tv.NetdiskLoginActivity::class.java)
+                                    )
+                                }
+                            }
+                        )
+                    }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = if (selectedLine.episodes.isEmpty()) "线路" else "选集",
