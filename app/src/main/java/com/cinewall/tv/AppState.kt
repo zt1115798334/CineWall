@@ -600,12 +600,12 @@ class AppState(private val context: Context) {
         if (raw.isEmpty()) return emptyList()
         val out = LinkedHashSet<String>()
         out += raw
-        val cleaned = raw.replace(Regex("""[（(【\\[].*?[）)】\\]]"""), " ")
+        val cleaned = raw.replace(Regex("[（(【《].*?[）)】》]"), " ")
             .replace('　', ' ')
             .trim()
-        val han = Regex("""\\p{IsHan}{2,}""").findAll(cleaned)
+        val han = Regex("\\p{IsHan}{2,}").findAll(cleaned)
             .map { it.value }.maxByOrNull { it.length }
-        val latin = Regex("""[A-Za-z][A-Za-z0-9 '’\\-]{2,}""").findAll(cleaned)
+        val latin = Regex("[A-Za-z][A-Za-z0-9 '\u2019.\\-]{2,}").findAll(cleaned)
             .map { it.value.trim() }.maxByOrNull { it.length }
         han?.let {
             out += it
