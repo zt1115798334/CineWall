@@ -268,21 +268,27 @@ class CmsClient {
         .trim()
 
     /**
-     * 带缓存的 DNS：**系统 DNS 优先**，公共 DNS 只在系统失败或答案明显被污染时兜底。
+     * 带缓存的 DNS。顺序：国内公共 DNS → 系统 DNS；DoH 只在公共 DNS 全空时才试。
      *
-     * 以前是反过来的（DoH → UDP 公共 DNS → 系统）。在真机上这是灾难：
-     * DoH 端点整批不可达，一次解析要走「多个 DoH 端点 × 4s 连接 + 4s 读」再走
-     * 「4 个 UDP 服务器 × 3s」，光解析就能吃掉 12~20s；而 OkHttp 的 callTimeout(18s)
-     * 是含解析的总闸，结果**每个站点都是 InterruptedIOException: timeout**。
-     * 同一台平板上系统 curl 却是 200 —— 差别只在解析。
-     * 现在改成：系统解析 2ms 就答对就直接用，公共 DNS 只做兜底，且总预算 2s。
+     * 两条弯路记在这里，免得再犯：
+     * ① DoH 打头：DoH 端点在这类网络整批不可达，一次解析「N 端点 × 4s 连接 + 4s 读」再叠
+     *    加 UDP 4 台 × 3s，轻松吃掉 15s；而 callTimeout(18s) 是含解析的总闸，于是每个
+     *    HTTPS 站点都 `InterruptedIOException: timeout`。
+     * ② 改成系统 DNS 优先后照样全超时：这台平板的系统解析是**被污染**而不是失败——
+     *    `api.ukuapi.com` 被解到 `2a03:2880:f10d:83:face:b00c:0:25de`（Facebook 的 v6 段）
+     *    和 `128.121.243.77`，TLS 连上去必然超时；同一时刻电脑上是 200。
+     *    所以「系统答案能不能用」不能靠猜，只能让可信解析先给答案。
+     *
+     * 现在：公共 DNS（UDP，国内可达，单台 1.2s、总预算 2.5s）先答；它没答案才退回系统结果，
+     * 且**有 IPv4 就只给 IPv4**：这台平板有全局 v6 地址但 v6 出口是死的，返回 v6 只会把
+     * OkHttp 的连接卡在 connectTimeout 上。
      */
     private object CachedDns : Dns {
 
         private const val TTL_MS = 10 * 60 * 1000L
 
-        /** 兜底解析（DoH + UDP 公共 DNS）的总时间预算：超了就当没查到，用系统结果。 */
-        private const val ALT_BUDGET_MS = 2_000L
+        /** 可信解析总预算；超时就用系统结果，绝不拖住整个 HTTP 请求。 */
+        private const val ALT_BUDGET_MS = 2_500L
 
         private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<List<InetAddress>, Long>>()
 
@@ -297,28 +303,31 @@ class CmsClient {
                 if (now - at < TTL_MS && ips.isNotEmpty()) return ips
             }
 
-            val system = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrNull().orEmpty()
-            if (system.isNotEmpty() && system.none { poisoned(it) }) {
-                cache[hostname] = system to now
-                return system
+            val trusted = altLookup(hostname)
+            if (trusted.isNotEmpty()) {
+                val usable = preferV4(trusted)
+                cache[hostname] = usable to now
+                return usable
             }
 
-            // 系统没答案，或给的是"能连但连不通"的污染地址：限时问一次公共 DNS。
-            val alt = altLookup(hostname)
-            val merged = LinkedHashSet<InetAddress>()
-            alt.forEach { merged.add(it) }
-            system.forEach { merged.add(it) }
-            val result = merged.toList()
+            val system = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrNull().orEmpty()
+            val result = preferV4(system)
             if (result.isNotEmpty()) cache[hostname] = result to now
             return result
+        }
+
+        /** 有 IPv4 就只返回 IPv4：v6 在这类网络上常常「有地址没出口」。 */
+        private fun preferV4(list: List<InetAddress>): List<InetAddress> {
+            val v4 = list.filter { it.address.size == 4 }
+            return if (v4.isNotEmpty()) v4 else list
         }
 
         private fun altLookup(hostname: String): List<InetAddress> {
             val task = pool.submit(
                 java.util.concurrent.Callable {
-                    val doh = runCatching { DohDns.lookup(hostname) }.getOrNull().orEmpty()
-                    if (doh.isNotEmpty()) doh
-                    else runCatching { PubDns.lookup(hostname) }.getOrNull().orEmpty()
+                    val udp = runCatching { PubDns.lookup(hostname) }.getOrNull().orEmpty()
+                    if (udp.isNotEmpty()) udp
+                    else runCatching { DohDns.lookup(hostname) }.getOrNull().orEmpty()
                 }
             )
             return runCatching {
@@ -327,26 +336,6 @@ class CmsClient {
                 task.cancel(true)
                 emptyList()
             }
-        }
-
-        /**
-         * 已知的「污染答案」网段：这些 IP 属于 Google/Facebook 等境外大站，
-         * 出现在采集站域名下必然是劫持。命中就不用系统结果，改问公共 DNS。
-         */
-        private fun poisoned(ip: InetAddress): Boolean {
-            val b = ip.address
-            if (b.size != 4) return false
-            val a = b[0].toInt() and 0xFF
-            val c = b[1].toInt() and 0xFF
-            val d = b[2].toInt() and 0xFF
-            return (a == 108 && c == 160) ||
-                (a == 69 && c == 63) ||
-                (a == 8 && c == 7 && d == 198) ||
-                (a == 243 && c == 185 && d == 187) ||
-                (a == 31 && c == 13 && d == 68) ||
-                (a == 46 && c == 82 && d == 183) ||
-                (a == 59 && c == 24 && d == 169) ||
-                (a == 203 && c == 98 && d == 4)
         }
     }
 }

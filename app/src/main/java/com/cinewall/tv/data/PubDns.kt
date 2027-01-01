@@ -18,15 +18,22 @@ import kotlin.random.Random
  */
 internal object PubDns {
 
-    private val servers = listOf("223.5.5.5", "119.29.29.29", "1.1.1.1", "8.8.8.8")
+    /**
+     * 只列国内可达的公共 DNS，顺序就是优先级。
+     * 1.1.1.1 / 8.8.8.8 在境内大量网络里被拦，排进列表等于每次解析先白等 3 秒。
+     */
+    private val servers = listOf("223.5.5.5", "119.29.29.29", "114.114.114.114")
+
+    /** 单台等待上限：弱网 1.2s 足够拿到应答，3s 会让一次解析吃掉十几秒。 */
+    private const val SO_TIMEOUT_MS = 1200
 
     fun lookup(host: String): List<InetAddress> {
         if (host.isBlank()) return emptyList()
-        for (server in servers) {
+        for (server in servers.take(2)) {
             val a = runCatching { query(server, host, 1) }.getOrNull()
             if (!a.isNullOrEmpty()) return a
         }
-        for (server in servers) {
+        for (server in servers.take(1)) {
             val aaaa = runCatching { query(server, host, 28) }.getOrNull()
             if (!aaaa.isNullOrEmpty()) return aaaa
         }
@@ -37,7 +44,7 @@ internal object PubDns {
         val id = Random.nextInt(1, 0xFFFF)
         val payload = buildQuery(id, host, qtype)
         DatagramSocket().use { socket ->
-            socket.soTimeout = 3000
+            socket.soTimeout = SO_TIMEOUT_MS
             socket.send(DatagramPacket(payload, payload.size, InetAddress.getByName(server), 53))
             val buffer = ByteArray(2048)
             val packet = DatagramPacket(buffer, buffer.size)
