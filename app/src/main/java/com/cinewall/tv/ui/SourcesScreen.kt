@@ -252,6 +252,8 @@ fun SourcesScreen(state: AppState) {
                         modifier = Modifier.padding(start = 4.dp, top = 2.dp)
                     )
                 }
+                // 站里再多源也可能会全废：自己片库的入口就摆在源列表正下方
+                AlistSection(state, vod.id, vod.name)
             }
         }
     }

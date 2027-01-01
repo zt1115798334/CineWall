@@ -381,3 +381,11 @@ val direct = raw.replaceFirst("/p/", "/d/")
 - 片子过了就写进历史，跟站内线路一样能从「继续观看」续。
 
 与影视仓/FongMi 的差别：它们没有「自带片库」这一层，这一层是 CineWall 自己的保底，站里全废时仍有片可看。
+
+## 0.33.2 — 网盘入口挪到「点片后第一屏」（选源页），并抽成公共组件
+
+0.33.1 把入口放在了 `DetailScreen`（源列表点进去之后的第二层），而用户点海报进的是 `SourcesScreen`（详情 + 源列表），那是真正第一屏 —— 站里源全废的时候，用户在这一屏找不到自己的网盘。
+
+- 新增 `ui/AlistSection.kt`：`AlistSection(state, vodId, vodName)` 一个组件，`SourcesScreen` 源列表正下方 + `DetailScreen` 选集区下方共用，逻辑只有一份。
+- `SourcesScreen` 插在「正在其他站点继续找…」之后，不论源探测到几个、是否还在探测，入口都在视野里。
+- 换片 `LaunchedEffect(vodId)` 清上一次搜索结果。
