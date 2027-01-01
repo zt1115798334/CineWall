@@ -85,11 +85,21 @@ fun PosterCard(
                 if (!isCenter) return@onPreviewKeyEvent false
                 when (event.type) {
                     KeyEventType.KeyDown -> {
-                        // 按住不放会连发 KeyDown，只认第一次
+                        val cb = onLongPress
+                        // 第一条路：遥控器按住不放，系统开始连发 KeyDown（repeatCount>0），
+                        // 这就说明用户是在长按而不是点一下 —— 直接判成长按。
+                        if (event.nativeKeyEvent.repeatCount > 0) {
+                            if (!holdFired) {
+                                holdFired = true
+                                holdStart = 0L
+                                runCatching { cb() }
+                            }
+                            return@onPreviewKeyEvent false
+                        }
+                        // 第二条路：只发了一次 KeyDown（触摸/部分遥控器），靠 500ms 计时判断
                         if (holdStart == 0L) {
                             holdStart = System.currentTimeMillis()
                             holdFired = false
-                            val cb = onLongPress
                             holdScope.launch {
                                 delay(500)
                                 if (holdStart != 0L && !holdFired) {

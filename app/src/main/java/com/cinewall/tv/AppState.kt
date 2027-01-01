@@ -1204,6 +1204,15 @@ class AppState(private val context: Context) {
     var browseLoading by mutableStateOf(false)
         private set
 
+    /**
+     * 分类页最近一次加载失败的原因。
+     * 空列表有两种完全不同的情况：源这会儿连不上（该提示重试），
+     * 这个分类确实没片（该提示「没有内容」）。以前一律说「没有内容」，
+     * 用户看到的就是「站里明明有片，分类页却说没内容」。
+     */
+    var browseError by mutableStateOf<String?>(null)
+        private set
+
     /** 分类筛选选中项（key=area，value=大陆）：HTTP CMS 发 `f=`，spider 传 extend。 */
     var browseFilter by mutableStateOf<Map<String, String>>(emptyMap())
         private set
@@ -1920,25 +1929,51 @@ class AppState(private val context: Context) {
         val site = browseSite ?: return
         val cls = browseClass ?: return
         if (browseLoading) return
+        // 同步置 loading：以前是在协程里置，中间那一帧「空 + 没在加载」会让页面闪一下
+        // 「该分类下没有内容」，看起来像是这个分类真的没片。
+        browseLoading = true
+        if (reset) browseError = null
         scope.launch {
-            browseLoading = true
             val nextPage = if (reset) 1 else browsePage + 1
             val page = runCatching {
                 cms.category(site, cls.typeId, nextPage, browseFilter)
             }.getOrNull()
-            if (page == null || page.list.isEmpty()) {
+            if (page == null) {
                 browseHasMore = false
                 browseLoading = false
+                browseError = "这个源这会儿没返回内容，可能是网络或接口临时不通"
+                return@launch
+            }
+            if (page.list.isEmpty()) {
+                browseHasMore = false
+                browseLoading = false
+                browseError = null
                 return@launch
             }
             val before = if (reset) emptyList() else browseItems
             val merged = (before + page.list).distinctBy { "${it.id}|${it.name}" }
             browseItems = merged.withProxy(imgProxy)
+            // 有的源不认 page 参数，第 2 页把第 1 页原样返回；
+            // 一条新片都没加进来就别再往上加页码，页头也不会莫名显示「第 2 页」。
+            if (!reset && merged.size == before.size) {
+                browseHasMore = false
+                browseLoading = false
+                return@launch
+            }
             browsePage = nextPage
             // 没有 total 字段的源靠“本页是否带来新条目”判断是否到底
             browseHasMore = merged.size > before.size && nextPage < 60
             browseLoading = false
         }
+    }
+
+    /** 分类页空态上的「重试」：重跑当前分类第 1 页。 */
+    fun retryCategory() {
+        if (browseLoading) return
+        browseItems = emptyList()
+        browsePage = 1
+        browseHasMore = true
+        loadCategoryPage(reset = true)
     }
 
     // ---------------------------------------------------------------- 搜索

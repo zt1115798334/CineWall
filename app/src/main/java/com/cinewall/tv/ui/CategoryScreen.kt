@@ -98,7 +98,11 @@ fun CategoryScreen(state: AppState) {
             )
             Spacer(Modifier.width(16.dp))
             Text(
-                text = "第 ${state.browsePage} 页 · ${state.browseItems.size} 部",
+                text = if (state.browseItems.isEmpty() && state.browseLoading) {
+                    "正在加载…"
+                } else {
+                    "第 ${state.browsePage} 页 · ${state.browseItems.size} 部"
+                },
                 color = TextDim,
                 fontSize = 13.sp,
                 maxLines = 1,
@@ -164,11 +168,29 @@ fun CategoryScreen(state: AppState) {
 
         if (state.browseItems.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = if (state.browseLoading) "正在加载…" else "该分类下没有内容",
-                    color = TextDim,
-                    fontSize = 15.sp
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = when {
+                            state.browseLoading -> "正在加载…"
+                            state.browseError != null -> state.browseError!!
+                            else -> "该分类下没有内容"
+                        },
+                        color = TextDim,
+                        fontSize = 15.sp
+                    )
+                    if (state.browseError != null) {
+                        Spacer(Modifier.height(12.dp))
+                        TextButton(onClick = { state.retryCategory() }) {
+                            Text("重试", color = Gold, fontSize = 14.sp)
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "也可以返回影视墙换个源；同一部片在别的站往往能播",
+                            color = TextDim,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
             }
         } else {
             LazyVerticalGrid(
