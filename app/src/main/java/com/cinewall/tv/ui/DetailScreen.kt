@@ -290,7 +290,7 @@ fun DetailScreen(state: AppState) {
                     Text(
                         // 这个源的 detail 经常只回空壳（简介为空），
                         // 但选源页已经从别的站补到了剧情，直接借过来，别让用户看到"暂无简介"
-                        text = vod.content.ifBlank { state.aggVod?.content.orEmpty() }.ifBlank { "暂无简介" },
+                        text = cleanIntro(vod.content.ifBlank { state.aggVod?.content.orEmpty() }).ifBlank { "暂无简介" },
                         color = Color(0xFFC6C6D0),
                         fontSize = 13.sp,
                         lineHeight = 21.sp,
@@ -406,7 +406,7 @@ fun DetailScreen(state: AppState) {
                         modifier = Modifier.padding(bottom = 10.dp)
                     ) {
                         Text(
-                            "这条线路是网页分享，点集数会自动解析出播放地址；解析不通就换一条线路",
+                            "这条线路不是直链，点集数会自动解析出播放地址；解析不通就换一条线路",
                             color = Color(0xFFB9B9C4),
                             fontSize = 12.sp
                         )

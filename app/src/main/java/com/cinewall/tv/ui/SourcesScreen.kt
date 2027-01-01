@@ -203,7 +203,7 @@ fun SourcesScreen(state: AppState) {
                     if (vod.content.isNotBlank()) {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = vod.content,
+                            text = cleanIntro(vod.content),
                             color = Color(0xFFB9B9C6),
                             fontSize = 12.sp,
                             lineHeight = 19.sp,

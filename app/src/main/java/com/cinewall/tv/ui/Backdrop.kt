@@ -240,8 +240,8 @@ private fun BoxScope.PosterHero(
                     )
                 }
         ) {
-            // 先垫首字占位：源站海报 404 时这一块不会空成黑板
-            PosterFallback(name = name)
+            // 先垫首字占位：源站海报 404 时这一块不会空成黑板（图来了就盖住，故为装饰层）
+            PosterFallback(name = name, decorative = true)
             AsyncImage(
                 model = model,
                 contentDescription = null,

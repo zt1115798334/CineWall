@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
@@ -209,6 +210,19 @@ fun PosterCard(
     }
 }
 
+/**
+ * 简介去重：有些采集源把同一段剧情写了两遍（真机「三国第一部：争洛阳」整段出现了两次），
+ * 详情页一眼就是「这段我读过了」。两半完全一样就只留一半，差一点点就不动它。
+ */
+fun cleanIntro(text: String): String {
+    val t = text.trim()
+    if (t.length < 60) return t
+    val half = t.length / 2
+    val a = t.substring(0, half).trim()
+    val b = t.substring(half).trim()
+    return if (a.equals(b, ignoreCase = true)) a else t
+}
+
 /** 通用胶囊按钮：站点切换、分类切换都用它。 */
 @Composable
 fun Pill(text: String, selected: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
@@ -237,10 +251,16 @@ fun Pill(text: String, selected: Boolean = false, modifier: Modifier = Modifier,
  * 用户在墙上滚几十屏时，能靠首字认出是哪部片，也知道这里本来该有个封面。
  */
 @Composable
-fun PosterFallback(name: String, modifier: Modifier = Modifier) {
+fun PosterFallback(name: String, decorative: Boolean = false, modifier: Modifier = Modifier) {
     val ch = name.trim().firstOrNull { !it.isWhitespace() }?.toString() ?: "·"
     BoxWithConstraints(
         modifier = modifier
+            // 垫在图下面用的那几处，占位本身永远看不见（真图盖在上面），
+            // 留着它只会让读屏/无障碍 dump 里多出一行「士」「暂无海报」——
+            // 真机上排查功能时就被这行误导成「详情页有张没图的海报」。
+            .then(
+                if (decorative) Modifier.clearAndSetSemantics { } else Modifier
+            )
             .fillMaxSize()
             .background(
                 androidx.compose.ui.graphics.Brush.verticalGradient(
@@ -288,8 +308,8 @@ fun FilmPoster(name: String, pic: String, width: Dp, modifier: Modifier = Modifi
             .background(Color(0xFF15151B))
             .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(14.dp))
     ) {
-        // 占位垫在底下：图挂了也能认出是哪部片，不会留下一块黑
-        PosterFallback(name)
+        // 占位垫在底下：图挂了也能认出是哪部片，不会留下一块黑（有图时被盖住，故为装饰层）
+        PosterFallback(name, decorative = true)
         if (pic.isNotBlank()) {
             AsyncImage(
                 model = pic,
