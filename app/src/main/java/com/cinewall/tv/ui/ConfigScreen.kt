@@ -222,6 +222,12 @@ fun ConfigScreen(state: AppState) {
             }) {
                 Text("一键内置源（4 站直连）", color = TextDim, fontSize = 13.sp)
             }
+            TextButton(onClick = {
+                configUrl = BuiltinSources.KEY_MULTI
+                state.saveConfig(BuiltinSources.KEY_MULTI, serverUrl)
+            }) {
+                Text("多仓合集（直连站 + 3 个公开多仓）", color = TextDim, fontSize = 13.sp)
+            }
             TextButton(onClick = { state.navigate(Screen.Wall) }) {
                 Text("返回影视墙", color = Gold, fontSize = 14.sp)
             }
